@@ -131,7 +131,7 @@ def score_job(title,company,description,profile):
     if not GEMINI_KEY or not (cv or prefs): return 0
     try:
         raw=ai(f"قيّم توافق الوظيفة مع ملف المرشح من 0 إلى 100. أجب برقم فقط.\nتفضيلات المرشح: {prefs}\nالسيرة: {cv[:5000]}\nالوظيفة: {title} - {company}\nالوصف: {description[:3500]}")
-        m=re.search(r"\\d{1,3}",raw)
+        m=re.search(r"\d{1,3}",raw)
         return max(0,min(100,int(m.group()))) if m else 0
     except Exception: return 0
 
@@ -142,11 +142,14 @@ def save_job_item(item,source,profile):
     if not title or not link: return None
     score=score_job(title,company,desc,profile)
     c=db()
-    c.execute("INSERT OR IGNORE INTO jobs(title,company,location,url,description,score,status,created_at,source) VALUES(?,?,?,?,?,?,?,?,?)",
+    cur=c.execute("INSERT OR IGNORE INTO jobs(title,company,location,url,description,score,status,created_at,source) VALUES(?,?,?,?,?,?,?,?,?)",
       (title,company,location,link,desc,score,"new",dt.datetime.now(dt.timezone.utc).isoformat(),source))
+    is_new=(getattr(cur,"rowcount",0)==1)
     row=c.execute("SELECT id,title,company,location,url,description,score,status,source FROM jobs WHERE url=?",(link,)).fetchone()
     c.commit(); c.close()
-    return dict(zip(["id","title","company","location","url","description","score","status","source"],row)) if row else None
+    result=dict(zip(["id","title","company","location","url","description","score","status","source"],row)) if row else None
+    if result: result["is_new"]=is_new
+    return result
 
 def collect_google_jobs(query,city,num=10):
     if not SERP_KEY: raise RuntimeError("SERPAPI_KEY غير مضبوط")
@@ -252,15 +255,23 @@ def auto_settings(s:AutoSettingsIn,user=Depends(auth)):
 def run_auto_search():
     c=db(); row=c.execute("SELECT enabled,query,cities FROM auto_settings WHERE id=1").fetchone(); c.close()
     if not row or not row[0] or not row[1].strip(): return {"skipped":True}
-    profile=get_profile("system"); total=0; cities=[x for x in (row[2] or "").split(",") if x]
+    profile=get_profile("system"); total=0; new_jobs=[]; cities=[x for x in (row[2] or "").split(",") if x]
     for city in cities[:3]:
         try: items,_=collect_google_jobs(row[1],city,8)
         except Exception: continue
         for item in items:
             result=save_job_item(item,"Auto · Google Jobs",profile)
-            if result: total+=1
+            if result and result.get("is_new"):
+                total+=1; new_jobs.append(result)
     now=dt.datetime.now(dt.timezone.utc).isoformat()
     c=db(); c.execute("UPDATE auto_settings SET last_run=?,last_status=?,last_count=? WHERE id=1",(now,"اكتمل الفحص" if total else "اكتمل دون نتائج جديدة",total)); c.commit(); c.close()
+    if new_jobs and profile.get("email") and GMAIL_USER and GMAIL_APP_PASSWORD:
+        try:
+            msg=EmailMessage(); msg["From"]=GMAIL_USER; msg["To"]=profile["email"]; msg["Subject"]="Job Agent — فرص وظيفية جديدة"
+            msg.set_content("\\n\\n".join(f'{j["title"]} — {j["company"]} ({j["location"]})\\n{j["url"]}' for j in new_jobs[:15]))
+            with smtplib.SMTP_SSL("smtp.gmail.com",465,context=ssl.create_default_context()) as server:
+                server.login(GMAIL_USER,GMAIL_APP_PASSWORD); server.send_message(msg)
+        except Exception: pass
     return {"count":total,"last_run":now}
 
 async def auto_search_loop():

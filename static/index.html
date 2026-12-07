@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Job Agent | مساعد الوظائف</title>
+<style>
+:root{color-scheme:dark;--bg:#10151d;--card:#1a2430;--accent:#57d6b2;--muted:#9eacbb}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(145deg,#10151d,#15202b);color:#f3f6f8;font-family:system-ui,Tahoma,Arial}
+header{padding:22px 5%;border-bottom:1px solid #2b3947;display:flex;justify-content:space-between;align-items:center;gap:12px}h1{font-size:1.45rem;margin:0;color:var(--accent)}header span{color:var(--muted)}
+main{max-width:1100px;margin:auto;padding:20px;display:grid;gap:16px}.card{background:var(--card);border:1px solid #2b3947;border-radius:16px;padding:18px}h2{margin:0 0 14px;font-size:1.1rem}
+input,textarea,select{width:100%;background:#101820;color:white;border:1px solid #3a4b5b;border-radius:9px;padding:11px;margin:5px 0;font:inherit}textarea{min-height:115px}
+button{background:var(--accent);color:#10201c;border:0;border-radius:9px;padding:11px 16px;font-weight:700;cursor:pointer;margin:5px 0}button.secondary{background:#344454;color:white}.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}.job{padding:14px;border:1px solid #354655;border-radius:12px;margin:10px 0}.job h3{margin:0 0 6px}.job small{color:var(--muted)}.score{color:var(--accent);font-weight:bold}.job a{color:var(--accent)}.status{color:#ffcf70}.result{white-space:pre-wrap;line-height:1.8;background:#101820;padding:12px;border-radius:10px}.note{color:var(--muted);font-size:.9rem}
+</style></head>
+<body><header><div><h1>Job Agent</h1><span>مساعدك الذكي للبحث عن الوظائف</span></div><span>Gemini · Turso</span></header>
+<main>
+<section class="card"><h2>🔎 البحث عن وظائف</h2><div class="row"><input id="query" placeholder="المسمى الوظيفي / المجال"><input id="location" placeholder="المدينة أو الدولة"><input id="num" type="number" min="1" max="20" value="10"></div><button onclick="search()">ابدأ البحث والتقييم</button><button class="secondary" onclick="loadJobs()">تحديث النتائج</button><div id="searchmsg" class="note"></div></section>
+<section class="card"><h2>👤 ملف المرشح والسيرة الذاتية</h2><div class="row"><input id="name" placeholder="الاسم"><input id="email" placeholder="البريد الإلكتروني"></div><textarea id="cv" placeholder="الصق سيرتك الذاتية هنا"></textarea><textarea id="prefs" placeholder="تفضيلات الوظائف، الخبرات، المهارات، الراتب المتوقع..."></textarea><button onclick="saveProfile()">حفظ الملف</button><span id="profilemsg" class="note"></span></section>
+<section class="card"><h2>📌 الوظائف المحفوظة</h2><div id="jobs">سجّل الدخول ثم اضغط تحديث النتائج.</div></section>
+<section class="card"><h2>✉️ إعداد البريد وإرساله</h2><input id="to" placeholder="البريد المستلم"><input id="subject" placeholder="عنوان البريد / اسم الوظيفة"><textarea id="body" placeholder="ملاحظات لرسالة التقديم أو نص الرسالة"></textarea><button onclick="draft()">إنشاء مسودة بالذكاء الاصطناعي</button><button class="secondary" onclick="send()">إرسال البريد</button><div id="emailmsg" class="note"></div></section>
+</main>
+<script>
+async function api(path,opts={}){let r=await fetch(path,{...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});if(r.status===401){alert('سيطلب المتصفح اسم المستخدم وكلمة المرور');location.reload()}let d=await r.json().catch(()=>({detail:'خطأ'}));if(!r.ok)throw Error(d.detail||'حدث خطأ');return d}
+async function search(){let m=document.getElementById('searchmsg');m.textContent='جاري البحث...';try{let d=await api('/api/search',{method:'POST',body:JSON.stringify({query:query.value,location:location.value,num:Number(num.value)})});m.textContent='تم حفظ '+d.count+' نتيجة';loadJobs()}catch(e){m.textContent=e.message}}
+async function loadJobs(){try{let a=await api('/api/jobs');jobs.innerHTML=a.map(j=>'<div class="job"><h3>'+esc(j.title)+' — '+esc(j.company)+'</h3><small>'+esc(j.location)+' · <span class="score">التوافق '+j.score+'%</span> · <span class="status">'+esc(j.status)+'</span></small><p>'+esc((j.description||'').slice(0,420))+'</p>'+(j.url?'<a target="_blank" rel="noopener" href="'+esc(j.url)+'">فتح إعلان الوظيفة</a>':'')+'<div><button onclick="tailor('+j.id+')">تخصيص السيرة</button><button class="secondary" onclick="status('+j.id+')">تغيير الحالة</button></div></div>').join('')||'لا توجد وظائف محفوظة'}catch(e){jobs.textContent=e.message}}
+async function saveProfile(){try{await api('/api/profile',{method:'PUT',body:JSON.stringify({name:name.value,email:email.value,cv:cv.value,preferences:prefs.value})});profilemsg.textContent='تم الحفظ'}catch(e){profilemsg.textContent=e.message}}
+async function tailor(id){try{let d=await api('/api/jobs/'+id+'/tailor',{method:'POST'});showResult(d.result)}catch(e){alert(e.message)}}
+async function status(id){let s=prompt('الحالة: new / applied / interview / rejected / saved','applied');if(!s)return;try{await api('/api/jobs/'+id,{method:'PATCH',body:JSON.stringify({status:s,notes:''})});loadJobs()}catch(e){alert(e.message)}}
+async function draft(){try{let d=await api('/api/email/draft',{method:'POST',body:JSON.stringify({to:to.value,subject:subject.value,body:body.value})});body.value=d.body;emailmsg.textContent='تم إعداد المسودة'}catch(e){emailmsg.textContent=e.message}}
+async function send(){try{await api('/api/email/send',{method:'POST',body:JSON.stringify({to:to.value,subject:subject.value,body:body.value})});emailmsg.textContent='تم إرسال البريد بنجاح'}catch(e){emailmsg.textContent=e.message}}
+function showResult(t){let w=window.open('','_blank');w.document.write('<meta charset="utf-8"><title>السيرة المخصصة</title><pre style="white-space:pre-wrap;font:16px system-ui;direction:rtl;padding:20px">'+esc(t)+'</pre>')}
+function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+loadJobs();
+</script></body></html>

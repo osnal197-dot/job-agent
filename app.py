@@ -108,10 +108,13 @@ def search_jobs(s:SearchIn,user=Depends(auth)):
     else:
         variants += [(base_query,"en")]
     # Keep the requested city as Google Jobs location, not as part of the job title.
+    city=s.location.strip()
+    city_map={"ينبع":"Yanbu, Saudi Arabia","ينبع البحر":"Yanbu, Saudi Arabia","الرياض":"Riyadh, Saudi Arabia","جدة":"Jeddah, Saudi Arabia","مكة":"Mecca, Saudi Arabia","مكة المكرمة":"Mecca, Saudi Arabia","المدينة":"Medina, Saudi Arabia","المدينة المنورة":"Medina, Saudi Arabia","الدمام":"Dammam, Saudi Arabia","الخبر":"Al Khobar, Saudi Arabia","تبوك":"Tabuk, Saudi Arabia"}
+    search_location=city_map.get(city,city)
     collected=[]; seen=set(); searched=[]
     for term,lang in variants[:5]:
         params={"engine":"google_jobs","q":term,"api_key":SERP_KEY,"hl":lang,"num":max(1,min(s.num,20))}
-        if s.location.strip(): params["location"]=s.location.strip()
+        if search_location: params["location"]=search_location
         try:
             r=requests.get("https://serpapi.com/search.json",params=params,
                 headers={"Accept":"application/json","User-Agent":"JobAgent/1.0"},timeout=(12,35))

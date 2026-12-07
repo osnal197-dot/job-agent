@@ -215,16 +215,16 @@ class CompanyDiscoverIn(BaseModel):
 def discover_companies(s:CompanyDiscoverIn,user=Depends(auth)):
     if not SERP_KEY: raise HTTPException(503,"SERPAPI_KEY غير مضبوط")
     c=db(); found=[]; errors=[]
+    sector=", ".join(s.sectors[:6]) or "الصناعة والخدمات والمختبرات والصيانة واللوجستيات والصحة والتقنية"
     for city in s.cities[:3]:
-        for sector in s.sectors[:2]:
-            try: data=serp_search({"engine":"google","q":f"شركات {sector} في {city} السعودية منشآت صغيرة متوسطة","hl":"ar","gl":"sa","num":max(3,min(s.num,10))})
-            except Exception as e: errors.append(city+" / "+sector+": "+str(e)); continue
-            for x in data.get("organic_results",[]):
-                name=(x.get("title") or "").strip(); url=(x.get("link") or "").strip()
-                if not name or not url: continue
-                c.execute("INSERT OR IGNORE INTO companies(name,city,sector,website,source_url,snippet,source,status,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
-                  (name,city,sector,url,url,x.get("snippet",""),"Google Search","discovered",dt.datetime.now(dt.timezone.utc).isoformat()))
-                found.append({"name":name,"city":city,"sector":sector,"url":url,"snippet":x.get("snippet",""),"status":"يحتاج تحقق"})
+        try: data=serp_search({"engine":"google","q":f"شركات {sector} في {city} السعودية منشآت صغيرة متوسطة","hl":"ar","gl":"sa","num":max(3,min(s.num,10))})
+        except Exception as e: errors.append(city+": "+str(e)); continue
+        for x in data.get("organic_results",[]):
+            name=(x.get("title") or "").strip(); url=(x.get("link") or "").strip()
+            if not name or not url: continue
+            c.execute("INSERT OR IGNORE INTO companies(name,city,sector,website,source_url,snippet,source,status,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+              (name,city,sector,url,url,x.get("snippet",""),"Google Search","discovered",dt.datetime.now(dt.timezone.utc).isoformat()))
+            found.append({"name":name,"city":city,"sector":sector,"url":url,"snippet":x.get("snippet",""),"status":"يحتاج تحقق"})
     c.commit(); c.close()
     return {"count":len(found),"companies":found,"notice":"هذه قائمة اكتشاف أولية من صفحات عامة؛ لا تثبت تصنيف المنشأة كصغيرة/متوسطة ولا وجود شواغر حالية.","warnings":errors}
 
@@ -251,6 +251,25 @@ def auto_settings(s:AutoSettingsIn,user=Depends(auth)):
     cities=[x.strip() for x in s.cities if x.strip()][:3]
     c=db(); c.execute("UPDATE auto_settings SET enabled=?,query=?,cities=?,interval_hours=? WHERE id=1",(1 if s.enabled else 0,s.query.strip(),",".join(cities),s.interval_hours)); c.commit(); c.close()
     return {"ok":True,"enabled":s.enabled,"interval_hours":s.interval_hours}
+
+@app.post("/api/auto/run")
+def auto_run_now(user=Depends(auth)):
+    try:
+        result=run_auto_search()
+        if result.get("skipped"): raise HTTPException(400,"فعّل البحث التلقائي وحدد المسمى الوظيفي أولاً")
+        return result
+    except HTTPException: raise
+    except Exception as e: raise HTTPException(502,"فشل الفحص التلقائي: "+str(e))
+
+class CompanyStatusIn(BaseModel):
+    status:str
+
+@app.patch("/api/companies/{company_id}")
+def update_company(company_id:int,s:CompanyStatusIn,user=Depends(auth)):
+    allowed={"discovered","contacted","interested","not_relevant"}
+    if s.status not in allowed: raise HTTPException(400,"حالة غير صالحة")
+    c=db(); cur=c.execute("UPDATE companies SET status=? WHERE id=?",(s.status,company_id)); c.commit(); c.close()
+    return {"ok":True,"updated":getattr(cur,"rowcount",0)}
 
 def run_auto_search():
     c=db(); row=c.execute("SELECT enabled,query,cities FROM auto_settings WHERE id=1").fetchone(); c.close()

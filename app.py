@@ -2,6 +2,7 @@ import os, json, datetime as dt, smtplib, ssl, secrets, asyncio, re, time
 from email.message import EmailMessage
 from typing import Optional
 import requests
+from urllib.parse import urlparse
 from fastapi import FastAPI, HTTPException, Depends, Form
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -172,6 +173,21 @@ def collect_google_jobs(query,city,num=10):
                 seen.add(key); item["share_link"]=link; collected.append(item)
     return collected[:max(1,min(num,20))],searched
 
+def collect_public_platform_jobs(query,city,num=8):
+    if not SERP_KEY: return []
+    sites="(site:linkedin.com/jobs OR site:bayt.com OR site:indeed.com OR site:gulftalent.com OR site:naukrigulf.com OR site:jadarat.sa)"
+    q=f'{sites} "{query.strip()}" "{city.strip()}"'
+    data=serp_search({"engine":"google","q":q,"hl":"ar","gl":"sa","num":max(3,min(num,10))})
+    mapping={"linkedin.com":"LinkedIn","bayt.com":"Bayt","indeed.com":"Indeed","gulftalent.com":"GulfTalent","naukrigulf.com":"Naukrigulf","jadarat.sa":"Jadarat"}
+    results=[]
+    for x in data.get("organic_results",[]):
+        link=(x.get("link") or "").strip()
+        host=urlparse(link).netloc.lower().replace("www.","")
+        source=next((v for k,v in mapping.items() if k in host),"Job Platform")
+        results.append({"title":x.get("title",""),"company_name":"","location":city,"link":link,
+                        "description":x.get("snippet",""),"source":source+" · نتائج عامة مفهرسة"})
+    return results
+
 @app.post("/api/search")
 def search_jobs(s:SearchIn,user=Depends(auth)):
     if not s.query.strip(): raise HTTPException(400,"اكتب المسمى الوظيفي أولاً")
@@ -276,10 +292,17 @@ def run_auto_search():
     if not row or not row[0] or not row[1].strip(): return {"skipped":True}
     profile=get_profile("system"); total=0; new_jobs=[]; cities=[x for x in (row[2] or "").split(",") if x]
     for city in cities[:3]:
-        try: items,_=collect_google_jobs(row[1],city,8)
-        except Exception: continue
-        for item in items:
-            result=save_job_item(item,"Auto · Google Jobs",profile)
+        city_items=[]
+        try:
+            google_items,_=collect_google_jobs(row[1],city,8)
+            city_items.extend([(item,"Auto · Google Jobs") for item in google_items])
+        except Exception: pass
+        try:
+            public_items=collect_public_platform_jobs(row[1],city,8)
+            city_items.extend([(item,item.get("source","Auto · Job Platforms")) for item in public_items])
+        except Exception: pass
+        for item,source in city_items:
+            result=save_job_item(item,source,profile)
             if result and result.get("is_new"):
                 total+=1; new_jobs.append(result)
     now=dt.datetime.now(dt.timezone.utc).isoformat()

@@ -1,4 +1,4 @@
-import os, json, datetime as dt, smtplib, ssl, secrets
+import os, json, datetime as dt, smtplib, ssl, secrets, asyncio, re, time
 from email.message import EmailMessage
 from typing import Optional
 import requests
@@ -33,6 +33,17 @@ def init_db():
       id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, company TEXT, location TEXT,
       url TEXT UNIQUE, description TEXT, score INTEGER DEFAULT 0, status TEXT DEFAULT 'new',
       created_at TEXT, notes TEXT DEFAULT '')""")
+    try: c.execute("ALTER TABLE jobs ADD COLUMN source TEXT DEFAULT 'Google Jobs'")
+    except Exception: pass
+    c.execute("""CREATE TABLE IF NOT EXISTS companies(
+      id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, city TEXT, sector TEXT DEFAULT '',
+      website TEXT, source_url TEXT UNIQUE, snippet TEXT DEFAULT '', source TEXT DEFAULT 'Google Search',
+      status TEXT DEFAULT 'discovered', created_at TEXT)""")
+    c.execute("""CREATE TABLE IF NOT EXISTS auto_settings(
+      id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER DEFAULT 0, query TEXT DEFAULT '',
+      cities TEXT DEFAULT 'ينبع,الجبيل,جدة', interval_hours INTEGER DEFAULT 6,
+      last_run TEXT DEFAULT '', last_status TEXT DEFAULT 'لم يبدأ', last_count INTEGER DEFAULT 0)""")
+    c.execute("INSERT OR IGNORE INTO auto_settings(id) VALUES(1)")
     c.execute("""CREATE TABLE IF NOT EXISTS profile(
       id INTEGER PRIMARY KEY CHECK(id=1), cv TEXT DEFAULT '', preferences TEXT DEFAULT '',
       name TEXT DEFAULT '', email TEXT DEFAULT '')""")
@@ -93,91 +104,185 @@ def save_profile(p:ProfileIn,user=Depends(auth)):
     c=db(); c.execute("UPDATE profile SET cv=?,preferences=?,name=?,email=? WHERE id=1",(p.cv,p.preferences,p.name,p.email)); c.commit(); c.close()
     return {"ok":True}
 
-@app.post("/api/search")
-def search_jobs(s:SearchIn,user=Depends(auth)):
-    if not SERP_KEY: raise HTTPException(503,"SERPAPI_KEY غير مضبوط")
-    base_query=s.query.strip()
-    if not base_query: raise HTTPException(400,"اكتب المسمى الوظيفي أولاً")
-    # Expand common Arabic job titles into closely related Arabic and English terms.
-    variants=[(base_query,"ar")]
-    normalized=base_query.replace("ـ"," ").strip().lower()
-    if "فني مختبر" in normalized or "فني مختبرات" in normalized:
-        variants += [("فني مختبرات","ar"),("أخصائي مختبر","ar"),("Laboratory Technician","en"),("Medical Laboratory Technician","en")]
-    elif any("\u0600" <= ch <= "\u06ff" for ch in base_query):
-        variants += [(base_query,"en")]
-    else:
-        variants += [(base_query,"en")]
-    # Keep the requested city as Google Jobs location, not as part of the job title.
-    city=s.location.strip()
-    city_map={"ينبع":"Yanbu, Saudi Arabia","ينبع البحر":"Yanbu, Saudi Arabia","الرياض":"Riyadh, Saudi Arabia","جدة":"Jeddah, Saudi Arabia","مكة":"Mecca, Saudi Arabia","مكة المكرمة":"Mecca, Saudi Arabia","المدينة":"Medina, Saudi Arabia","المدينة المنورة":"Medina, Saudi Arabia","الدمام":"Dammam, Saudi Arabia","الخبر":"Al Khobar, Saudi Arabia","تبوك":"Tabuk, Saudi Arabia"}
-    search_location=city_map.get(city,city)
-    collected=[]; seen=set(); searched=[]
-    for term,lang in variants[:5]:
-        params={"engine":"google_jobs","q":term,"api_key":SERP_KEY,"hl":lang,"num":max(1,min(s.num,20))}
-        if search_location: params["location"]=search_location
-        try:
-            r=requests.get("https://serpapi.com/search.json",params=params,
-                headers={"Accept":"application/json","User-Agent":"JobAgent/1.0"},timeout=(12,35))
-            r.raise_for_status()
-            data=r.json()
-            if data.get("error"):
-                error_text=str(data["error"])
-                if "hasn't returned any results" in error_text.lower() or "no results" in error_text.lower():
-                    searched.append(term + " (no results)")
-                    continue
-                raise HTTPException(502,f"SerpAPI: {error_text}")
-            if data.get("search_metadata",{}).get("status")=="Error":
-                raise HTTPException(502,"تعذر إكمال البحث لدى SerpAPI. جرّب مرة أخرى بعد قليل.")
-        except requests.exceptions.ConnectTimeout:
-            if not searched: raise HTTPException(504,"تعذر الاتصال بخدمة البحث. تحقق من اتصال الخدمة ثم أعد المحاولة.")
+def city_normalize(city):
+    city=(city or "").strip()
+    m={"ينبع":"Yanbu, Saudi Arabia","ينبع البحر":"Yanbu, Saudi Arabia","الجبيل":"Jubail, Saudi Arabia","جدة":"Jeddah, Saudi Arabia","الرياض":"Riyadh, Saudi Arabia","مكة":"Mecca, Saudi Arabia","مكة المكرمة":"Mecca, Saudi Arabia","المدينة المنورة":"Medina, Saudi Arabia","الدمام":"Dammam, Saudi Arabia","الخبر":"Al Khobar, Saudi Arabia","تبوك":"Tabuk, Saudi Arabia"}
+    return m.get(city,city)
+
+def serp_search(params):
+    params={**params,"api_key":SERP_KEY}
+    r=requests.get("https://serpapi.com/search.json",params=params,headers={"Accept":"application/json","User-Agent":"JobAgent/2.0"},timeout=(12,45))
+    r.raise_for_status()
+    data=r.json()
+    if data.get("error"):
+        msg=str(data["error"])
+        if "hasn't returned any results" in msg.lower() or "no results" in msg.lower(): return {}
+        raise RuntimeError("SerpAPI: "+msg)
+    return data
+
+def expand_terms(query):
+    n=query.replace("ـ"," ").strip().lower()
+    if "فني مختبر" in n or "فني مختبرات" in n:
+        return [("فني مختبر","ar"),("فني مختبرات","ar"),("أخصائي مختبر","ar"),("Laboratory Technician","en"),("Medical Laboratory Technician","en")]
+    return [(query.strip(),"ar"),(query.strip(),"en")]
+
+def score_job(title,company,description,profile):
+    cv=profile.get("cv",""); prefs=profile.get("preferences","")
+    if not GEMINI_KEY or not (cv or prefs): return 0
+    try:
+        raw=ai(f"قيّم توافق الوظيفة مع ملف المرشح من 0 إلى 100. أجب برقم فقط.\nتفضيلات المرشح: {prefs}\nالسيرة: {cv[:5000]}\nالوظيفة: {title} - {company}\nالوصف: {description[:3500]}")
+        m=re.search(r"\\d{1,3}",raw)
+        return max(0,min(100,int(m.group()))) if m else 0
+    except Exception: return 0
+
+def save_job_item(item,source,profile):
+    title=(item.get("title") or "").strip(); company=(item.get("company_name") or item.get("company") or "").strip()
+    location=(item.get("location") or "").strip(); link=(item.get("share_link") or item.get("link") or "").strip()
+    desc=(item.get("description") or item.get("snippet") or "").strip()
+    if not title or not link: return None
+    score=score_job(title,company,desc,profile)
+    c=db()
+    c.execute("INSERT OR IGNORE INTO jobs(title,company,location,url,description,score,status,created_at,source) VALUES(?,?,?,?,?,?,?,?,?)",
+      (title,company,location,link,desc,score,"new",dt.datetime.now(dt.timezone.utc).isoformat(),source))
+    row=c.execute("SELECT id,title,company,location,url,description,score,status,source FROM jobs WHERE url=?",(link,)).fetchone()
+    c.commit(); c.close()
+    return dict(zip(["id","title","company","location","url","description","score","status","source"],row)) if row else None
+
+def collect_google_jobs(query,city,num=10):
+    if not SERP_KEY: raise RuntimeError("SERPAPI_KEY غير مضبوط")
+    loc=city_normalize(city); collected=[]; seen=set(); searched=[]
+    for term,lang in expand_terms(query):
+        params={"engine":"google_jobs","q":term,"hl":lang,"num":max(1,min(num,20))}
+        if loc: params["location"]=loc
+        try: data=serp_search(params)
+        except requests.RequestException as exc:
+            if not searched: raise RuntimeError("تعذر الاتصال بخدمة البحث: "+type(exc).__name__)
             break
-        except requests.exceptions.ReadTimeout:
-            if not searched: raise HTTPException(504,"استغرق بحث الوظائف وقتاً أطول من المتوقع لدى SerpAPI. أعد المحاولة بعد قليل.")
-            break
-        except requests.RequestException as e:
-            if not searched: raise HTTPException(502,f"تعذر الاتصال بخدمة البحث: {type(e).__name__}")
-            break
-        except ValueError:
-            if not searched: raise HTTPException(502,"وصل رد غير صالح من خدمة البحث. أعد المحاولة لاحقاً.")
+        except RuntimeError:
+            if not searched: raise
             break
         searched.append(term)
         for item in data.get("jobs_results",[]):
-            title=item.get("title",""); company=item.get("company_name",""); loc=item.get("location","")
             link=item.get("share_link") or next((x.get("link","") for x in item.get("related_links",[]) if x.get("link")),"")
-            key=link.strip().lower() or "|".join((title.strip().lower(),company.strip().lower(),loc.strip().lower()))
+            key=link.lower().strip() or "|".join([item.get("title","").lower(),item.get("company_name","").lower(),item.get("location","").lower()])
             if key and key not in seen:
-                seen.add(key); collected.append(item)
-    items=collected[:max(1,min(s.num,20))]
-    profile=get_profile(user)
-    cv=profile.get("cv",""); prefs=profile.get("preferences","")
-    profile=get_profile(user)
-    cv=profile.get("cv",""); prefs=profile.get("preferences","")
-    items=data.get("jobs_results",[])
-    c=db()
-    saved=[]
-    for j in items:
-        title=j.get("title",""); company=j.get("company_name",""); location=j.get("location","")
-        link=j.get("share_link") or j.get("related_links",[{}])[0].get("link","")
-        desc=j.get("description","")
-        score=0
-        if GEMINI_KEY and (cv or prefs):
-            try:
-                raw=ai(f"قيّم توافق الوظيفة مع ملف المرشح من 0 إلى 100. أجب برقم فقط.\nمتطلبات المرشح: {prefs}\nالسيرة: {cv[:5000]}\nالوظيفة: {title} - {company}\nالوصف: {desc[:3500]}")
-                import re
-                m=re.search(r"\d{1,3}",raw); score=max(0,min(100,int(m.group()))) if m else 0
-            except Exception: score=0
-        try:
-            c.execute("INSERT OR IGNORE INTO jobs(title,company,location,url,description,score,status,created_at) VALUES(?,?,?,?,?,?,?,?)",
-                (title,company,location,link,desc,score,"new",dt.datetime.now(dt.timezone.utc).isoformat()))
-            saved.append({"title":title,"company":company,"location":location,"url":link,"score":score})
-        except Exception: pass
+                seen.add(key); item["share_link"]=link; collected.append(item)
+    return collected[:max(1,min(num,20))],searched
+
+@app.post("/api/search")
+def search_jobs(s:SearchIn,user=Depends(auth)):
+    if not s.query.strip(): raise HTTPException(400,"اكتب المسمى الوظيفي أولاً")
+    try: items,searched=collect_google_jobs(s.query,s.location,s.num)
+    except Exception as e: raise HTTPException(502,str(e))
+    profile=get_profile(user); saved=[]
+    for item in items:
+        result=save_job_item(item,"Google Jobs",profile)
+        if result: saved.append(result)
+    return {"count":len(saved),"jobs":saved,"searched":searched,
+      "message":("لم يعثر Google Jobs على نتائج للمسمى في المدينة المحددة. جرّب مسمى قريباً أو مدينة أخرى." if not saved else "تم دمج النتائج من جميع صيغ البحث دون إسقاط النتائج السابقة.")}
+
+class PlatformSearchIn(BaseModel):
+    query:str
+    city:str=""
+    platform:str
+    num:int=10
+
+PLATFORMS={"LinkedIn":"site:linkedin.com/jobs","Bayt":"site:bayt.com","Indeed":"site:sa.indeed.com OR site:indeed.com","GulfTalent":"site:gulftalent.com","Naukrigulf":"site:naukrigulf.com","Jadarat":"site:jadarat.sa"}
+
+@app.post("/api/platform-search")
+def platform_search(s:PlatformSearchIn,user=Depends(auth)):
+    if not SERP_KEY: raise HTTPException(503,"SERPAPI_KEY غير مضبوط")
+    if s.platform not in PLATFORMS: raise HTTPException(400,"منصة غير مدعومة")
+    q=f'{PLATFORMS[s.platform]} "{s.query.strip()}"'
+    if s.city.strip(): q+=f' "{s.city.strip()}"'
+    try: data=serp_search({"engine":"google","q":q,"hl":"ar","gl":"sa","num":max(1,min(s.num,20))})
+    except Exception as e: raise HTTPException(502,"تعذر البحث في النتائج العامة: "+str(e))
+    profile=get_profile(user); saved=[]
+    for x in data.get("organic_results",[]):
+        result=save_job_item({"title":x.get("title",""),"company_name":"","location":s.city,"link":x.get("link",""),"description":x.get("snippet","")},s.platform+" · نتائج عامة مفهرسة",profile)
+        if result: saved.append(result)
+    return {"platform":s.platform,"count":len(saved),"jobs":saved,"notice":"نتائج صفحات عامة مفهرسة فقط؛ لا تشمل محتوى الحسابات أو الصفحات التي تتطلب تسجيل الدخول. تحقق من الإعلان لدى المنصة قبل التقديم."}
+
+class CompanyDiscoverIn(BaseModel):
+    cities:list[str]=["ينبع","الجبيل","جدة"]
+    sectors:list[str]=["الصناعة والبتروكيماويات","المختبرات والجودة","الصيانة والمقاولات","اللوجستيات والنقل","الصحة والمستشفيات","التقنية والخدمات"]
+    num:int=8
+
+@app.post("/api/companies/discover")
+def discover_companies(s:CompanyDiscoverIn,user=Depends(auth)):
+    if not SERP_KEY: raise HTTPException(503,"SERPAPI_KEY غير مضبوط")
+    c=db(); found=[]; errors=[]
+    for city in s.cities[:3]:
+        for sector in s.sectors[:2]:
+            try: data=serp_search({"engine":"google","q":f"شركات {sector} في {city} السعودية منشآت صغيرة متوسطة","hl":"ar","gl":"sa","num":max(3,min(s.num,10))})
+            except Exception as e: errors.append(city+" / "+sector+": "+str(e)); continue
+            for x in data.get("organic_results",[]):
+                name=(x.get("title") or "").strip(); url=(x.get("link") or "").strip()
+                if not name or not url: continue
+                c.execute("INSERT OR IGNORE INTO companies(name,city,sector,website,source_url,snippet,source,status,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                  (name,city,sector,url,url,x.get("snippet",""),"Google Search","discovered",dt.datetime.now(dt.timezone.utc).isoformat()))
+                found.append({"name":name,"city":city,"sector":sector,"url":url,"snippet":x.get("snippet",""),"status":"يحتاج تحقق"})
     c.commit(); c.close()
-    return {"count":len(saved),"jobs":saved,"searched":searched,"message":("لم يعثر Google Jobs على نتائج للمسمى في المدينة المحددة. جرّب مسمى وظيفياً قريباً أو مدينة أخرى." if not saved else "تم جمع النتائج من عدة صيغ بحث.")}
+    return {"count":len(found),"companies":found,"notice":"هذه قائمة اكتشاف أولية من صفحات عامة؛ لا تثبت تصنيف المنشأة كصغيرة/متوسطة ولا وجود شواغر حالية.","warnings":errors}
+
+@app.get("/api/companies")
+def list_companies(user=Depends(auth)):
+    c=db(); rows=c.execute("SELECT id,name,city,sector,website,source_url,snippet,source,status,created_at FROM companies ORDER BY id DESC LIMIT 300").fetchall(); c.close()
+    keys=["id","name","city","sector","website","source_url","snippet","source","status","created_at"]
+    return [dict(zip(keys,r)) for r in rows]
+
+class AutoSettingsIn(BaseModel):
+    enabled:bool=False
+    query:str=""
+    cities:list[str]=["ينبع","الجبيل","جدة"]
+    interval_hours:int=6
+
+@app.get("/api/auto/status")
+def auto_status(user=Depends(auth)):
+    c=db(); row=c.execute("SELECT enabled,query,cities,interval_hours,last_run,last_status,last_count FROM auto_settings WHERE id=1").fetchone(); c.close()
+    return dict(zip(["enabled","query","cities","interval_hours","last_run","last_status","last_count"],row)) if row else {}
+
+@app.put("/api/auto/settings")
+def auto_settings(s:AutoSettingsIn,user=Depends(auth)):
+    if s.interval_hours not in (6,12,24): raise HTTPException(400,"الفاصل المتاح 6 أو 12 أو 24 ساعة")
+    cities=[x.strip() for x in s.cities if x.strip()][:3]
+    c=db(); c.execute("UPDATE auto_settings SET enabled=?,query=?,cities=?,interval_hours=? WHERE id=1",(1 if s.enabled else 0,s.query.strip(),",".join(cities),s.interval_hours)); c.commit(); c.close()
+    return {"ok":True,"enabled":s.enabled,"interval_hours":s.interval_hours}
+
+def run_auto_search():
+    c=db(); row=c.execute("SELECT enabled,query,cities FROM auto_settings WHERE id=1").fetchone(); c.close()
+    if not row or not row[0] or not row[1].strip(): return {"skipped":True}
+    profile=get_profile("system"); total=0; cities=[x for x in (row[2] or "").split(",") if x]
+    for city in cities[:3]:
+        try: items,_=collect_google_jobs(row[1],city,8)
+        except Exception: continue
+        for item in items:
+            result=save_job_item(item,"Auto · Google Jobs",profile)
+            if result: total+=1
+    now=dt.datetime.now(dt.timezone.utc).isoformat()
+    c=db(); c.execute("UPDATE auto_settings SET last_run=?,last_status=?,last_count=? WHERE id=1",(now,"اكتمل الفحص" if total else "اكتمل دون نتائج جديدة",total)); c.commit(); c.close()
+    return {"count":total,"last_run":now}
+
+async def auto_search_loop():
+    while True:
+        try:
+            c=db(); row=c.execute("SELECT enabled,interval_hours,last_run FROM auto_settings WHERE id=1").fetchone(); c.close()
+            if row and row[0]:
+                interval=max(6,int(row[1] or 6))*3600; last=0
+                try: last=dt.datetime.fromisoformat(row[2]).timestamp() if row[2] else 0
+                except Exception: pass
+                if time.time()-last>=interval: await asyncio.to_thread(run_auto_search)
+        except Exception: pass
+        await asyncio.sleep(300)
+
+@app.on_event("startup")
+async def start_auto_search_loop():
+    asyncio.create_task(auto_search_loop())
 
 @app.get("/api/jobs")
 def jobs(user=Depends(auth)):
-    c=db(); rows=c.execute("SELECT id,title,company,location,url,description,score,status,created_at,notes FROM jobs ORDER BY score DESC, id DESC LIMIT 300").fetchall(); c.close()
-    keys=["id","title","company","location","url","description","score","status","created_at","notes"]
+    c=db(); rows=c.execute("SELECT id,title,company,location,url,description,score,status,created_at,notes,source FROM jobs ORDER BY score DESC, id DESC LIMIT 300").fetchall(); c.close()
+    keys=["id","title","company","location","url","description","score","status","created_at","notes","source"]
     return [dict(zip(keys,r)) for r in rows]
 
 @app.patch("/api/jobs/{job_id}")

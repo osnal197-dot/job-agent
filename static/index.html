@@ -14,6 +14,20 @@ button{background:var(--accent);color:#10201c;border:0;border-radius:9px;padding
 <body><header><div><h1>Job Agent</h1><span>مساعدك الذكي للبحث عن الوظائف</span></div><span>Gemini · Turso</span></header>
 <main>
 <section class="card"><h2>🔎 البحث عن وظائف</h2><div class="row"><input id="query" placeholder="المسمى الوظيفي / المجال"><input id="location" placeholder="المدينة أو الدولة"><input id="num" type="number" min="1" max="20" value="10"></div><button onclick="search()">ابدأ البحث والتقييم</button><button class="secondary" onclick="loadJobs()">تحديث النتائج</button><div id="searchmsg" class="note"></div></section>
+<section class="card"><h2>⏱️ البحث التلقائي والتنبيهات</h2>
+<div class="row"><input id="autoquery" placeholder="المسمى الوظيفي الذي تريد متابعته"><select id="autohours"><option value="6">كل 6 ساعات</option><option value="12">كل 12 ساعة</option><option value="24">كل 24 ساعة</option></select></div>
+<p class="note">المدن المستهدفة: ينبع، الجبيل، جدة. تحفظ الوظائف الجديدة فقط، ويمكن إرسال تنبيه إلى بريدك المحفوظ.</p>
+<label><input id="autoenabled" type="checkbox" style="width:auto"> تفعيل البحث التلقائي</label><br>
+<button onclick="saveAuto()">حفظ إعدادات البحث التلقائي</button><button class="secondary" onclick="runAutoNow()">فحص الآن</button><div id="automsg" class="note">جارٍ تحميل الحالة...</div></section>
+<section class="card"><h2>🌐 البحث في منصات الوظائف</h2>
+<div class="row"><select id="platform"><option>LinkedIn</option><option>Bayt</option><option>Indeed</option><option>GulfTalent</option><option>Naukrigulf</option><option>Jadarat</option></select><input id="platformquery" placeholder="المسمى الوظيفي"><input id="platformcity" placeholder="المدينة (اختياري)"></div>
+<button onclick="platformSearch()">ابحث في المنصة المحددة</button><div id="platformmsg" class="note"></div>
+<p class="note">نتائج الصفحات العامة المفهرسة فقط؛ لا يتم تجاوز تسجيل الدخول أو قيود المنصات. تحقق من الإعلان قبل التقديم.</p></section>
+<section class="card"><h2>🏢 اكتشاف الشركات في ينبع والجبيل وجدة</h2>
+<p class="note">يشمل البحث الصناعة والمختبرات والصيانة والمقاولات واللوجستيات والصحة والتقنية.</p>
+<button onclick="discoverCompanies()">اكتشاف الشركات الآن</button><button class="secondary" onclick="loadCompanies()">تحديث القائمة</button>
+<div id="companymsg" class="note"></div><div id="companies"></div></section>
+
 <section class="card"><h2>👤 ملف المرشح والسيرة الذاتية</h2><div class="row"><input id="name" placeholder="الاسم"><input id="email" placeholder="البريد الإلكتروني"></div><textarea id="cv" placeholder="الصق سيرتك الذاتية هنا"></textarea><textarea id="prefs" placeholder="تفضيلات الوظائف، الخبرات، المهارات، الراتب المتوقع..."></textarea><button onclick="saveProfile()">حفظ الملف</button><span id="profilemsg" class="note"></span></section>
 <section class="card"><h2>📌 الوظائف المحفوظة</h2><div id="jobs">سجّل الدخول ثم اضغط تحديث النتائج.</div></section>
 <section class="card"><h2>✉️ إعداد البريد وإرساله</h2><input id="to" placeholder="البريد المستلم"><input id="subject" placeholder="عنوان البريد / اسم الوظيفة"><textarea id="body" placeholder="ملاحظات لرسالة التقديم أو نص الرسالة"></textarea><button onclick="draft()">إنشاء مسودة بالذكاء الاصطناعي</button><button class="secondary" onclick="send()">إرسال البريد</button><div id="emailmsg" class="note"></div></section>
@@ -29,5 +43,14 @@ async function draft(){try{let d=await api('/api/email/draft',{method:'POST',bod
 async function send(){try{await api('/api/email/send',{method:'POST',body:JSON.stringify({to:to.value,subject:subject.value,body:body.value})});emailmsg.textContent='تم إرسال البريد بنجاح'}catch(e){emailmsg.textContent=e.message}}
 function showResult(t){let w=window.open('','_blank');w.document.write('<meta charset="utf-8"><title>السيرة المخصصة</title><pre style="white-space:pre-wrap;font:16px system-ui;direction:rtl;padding:20px">'+esc(t)+'</pre>')}
 function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-loadJobs();
+
+async function loadAuto(){try{let d=await api('/api/auto/status');document.getElementById('autoquery').value=d.query||'';document.getElementById('autohours').value=String(d.interval_hours||6);document.getElementById('autoenabled').checked=!!d.enabled;document.getElementById('automsg').textContent=(d.enabled?'مفعّل':'متوقف')+' · آخر فحص: '+(d.last_run||'لم يبدأ')+' · '+(d.last_status||'');}catch(e){document.getElementById('automsg').textContent=e.message}}
+async function saveAuto(){try{let d=await api('/api/auto/settings',{method:'PUT',body:JSON.stringify({enabled:document.getElementById('autoenabled').checked,query:document.getElementById('autoquery').value,cities:['ينبع','الجبيل','جدة'],interval_hours:Number(document.getElementById('autohours').value)})});document.getElementById('automsg').textContent=d.enabled?'تم تفعيل البحث التلقائي':'تم حفظ الإعدادات والبحث متوقف';}catch(e){document.getElementById('automsg').textContent=e.message}}
+async function runAutoNow(){try{document.getElementById('automsg').textContent='جارٍ تنفيذ الفحص...';let d=await api('/api/auto/run',{method:'POST'});document.getElementById('automsg').textContent='اكتمل الفحص. وظائف جديدة: '+d.count;loadJobs();loadAuto()}catch(e){document.getElementById('automsg').textContent=e.message}}
+async function platformSearch(){try{document.getElementById('platformmsg').textContent='جارٍ البحث في الصفحات العامة...';let d=await api('/api/platform-search',{method:'POST',body:JSON.stringify({platform:document.getElementById('platform').value,query:document.getElementById('platformquery').value,city:document.getElementById('platformcity').value,num:10})});document.getElementById('platformmsg').textContent='نتائج: '+d.count+'. '+d.notice;loadJobs()}catch(e){document.getElementById('platformmsg').textContent=e.message}}
+async function discoverCompanies(){try{document.getElementById('companymsg').textContent='جارٍ البحث في المدن الثلاث...';let d=await api('/api/companies/discover',{method:'POST',body:JSON.stringify({cities:['ينبع','الجبيل','جدة'],sectors:['الصناعة والبتروكيماويات','المختبرات والجودة','الصيانة والمقاولات','اللوجستيات والنقل','الصحة والمستشفيات','التقنية والخدمات'],num:8})});document.getElementById('companymsg').textContent='اكتملت عملية الاكتشاف. النتائج الأولية: '+d.count+'. '+d.notice;renderCompanies(d.companies||[])}catch(e){document.getElementById('companymsg').textContent=e.message}}
+async function loadCompanies(){try{let d=await api('/api/companies');renderCompanies(d)}catch(e){document.getElementById('companies').textContent=e.message}}
+function renderCompanies(a){document.getElementById('companies').innerHTML=a.map(x=>'<div class="job"><h3>'+esc(x.name)+'</h3><small>'+esc(x.city)+' · '+esc(x.sector)+' · '+esc(x.status||'يحتاج تحقق')+'</small><p>'+esc(x.snippet||'')+'</p>'+(x.url?'<a href="'+esc(x.url)+'" target="_blank" rel="noopener">زيارة المصدر</a>':'')+'</div>').join('')||'لا توجد شركات محفوظة بعد'}
+
+loadJobs();loadAuto();loadCompanies();
 </script></body></html>

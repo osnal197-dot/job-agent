@@ -121,7 +121,11 @@ def search_jobs(s:SearchIn,user=Depends(auth)):
             r.raise_for_status()
             data=r.json()
             if data.get("error"):
-                raise HTTPException(502,f"SerpAPI: {data['error']}")
+                error_text=str(data["error"])
+                if "hasn't returned any results" in error_text.lower() or "no results" in error_text.lower():
+                    searched.append(term + " (no results)")
+                    continue
+                raise HTTPException(502,f"SerpAPI: {error_text}")
             if data.get("search_metadata",{}).get("status")=="Error":
                 raise HTTPException(502,"تعذر إكمال البحث لدى SerpAPI. جرّب مرة أخرى بعد قليل.")
         except requests.exceptions.ConnectTimeout:
@@ -168,7 +172,7 @@ def search_jobs(s:SearchIn,user=Depends(auth)):
             saved.append({"title":title,"company":company,"location":location,"url":link,"score":score})
         except Exception: pass
     c.commit(); c.close()
-    return {"count":len(saved),"jobs":saved}
+    return {"count":len(saved),"jobs":saved,"searched":searched,"message":("لم يعثر Google Jobs على نتائج للمسمى في المدينة المحددة. جرّب مسمى وظيفياً قريباً أو مدينة أخرى." if not saved else "تم جمع النتائج من عدة صيغ بحث.")}
 
 @app.get("/api/jobs")
 def jobs(user=Depends(auth)):

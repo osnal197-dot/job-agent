@@ -96,37 +96,53 @@ def save_profile(p:ProfileIn,user=Depends(auth)):
 @app.post("/api/search")
 def search_jobs(s:SearchIn,user=Depends(auth)):
     if not SERP_KEY: raise HTTPException(503,"SERPAPI_KEY غير مضبوط")
-    q=" ".join(x for x in [s.query,s.location] if x)
-    try:
-        # Google Jobs can take longer than ordinary Google searches.
-        # Separate connect/read timeouts prevent the old 25-second cutoff.
-        r=requests.get(
-            "https://serpapi.com/search.json",
-            params={
-                "engine":"google_jobs",
-                "q":q,
-                "api_key":SERP_KEY,
-                "hl":"ar",
-                "num":max(1,min(s.num,20))
-            },
-            headers={"Accept":"application/json","User-Agent":"JobAgent/1.0"},
-            timeout=(12,75)
-        )
-        r.raise_for_status()
-        data=r.json()
-        if data.get("error"):
-            raise HTTPException(502, f"SerpAPI: {data['error']}")
-        meta=data.get("search_metadata",{})
-        if meta.get("status") == "Error":
-            raise HTTPException(502, "تعذر إكمال البحث لدى SerpAPI. جرّب مرة أخرى بعد قليل.")
-    except requests.exceptions.ConnectTimeout:
-        raise HTTPException(504,"تعذر الاتصال بخدمة البحث. تحقق من اتصال الخدمة ثم أعد المحاولة.")
-    except requests.exceptions.ReadTimeout:
-        raise HTTPException(504,"استغرق بحث الوظائف وقتاً أطول من المتوقع لدى SerpAPI. لم يتم حفظ نتائج ناقصة؛ أعد المحاولة بعد قليل.")
-    except requests.RequestException as e:
-        raise HTTPException(502,f"تعذر الاتصال بخدمة البحث: {type(e).__name__}")
-    except ValueError:
-        raise HTTPException(502,"وصل رد غير صالح من خدمة البحث. أعد المحاولة لاحقاً.")
+    base_query=s.query.strip()
+    if not base_query: raise HTTPException(400,"اكتب المسمى الوظيفي أولاً")
+    # Expand common Arabic job titles into closely related Arabic and English terms.
+    variants=[(base_query,"ar")]
+    normalized=base_query.replace("ـ"," ").strip().lower()
+    if "فني مختبر" in normalized or "فني مختبرات" in normalized:
+        variants += [("فني مختبرات","ar"),("أخصائي مختبر","ar"),("Laboratory Technician","en"),("Medical Laboratory Technician","en")]
+    elif any("\u0600" <= ch <= "\u06ff" for ch in base_query):
+        variants += [(base_query,"en")]
+    else:
+        variants += [(base_query,"en")]
+    # Keep the requested city as Google Jobs location, not as part of the job title.
+    collected=[]; seen=set(); searched=[]
+    for term,lang in variants[:5]:
+        params={"engine":"google_jobs","q":term,"api_key":SERP_KEY,"hl":lang,"num":max(1,min(s.num,20))}
+        if s.location.strip(): params["location"]=s.location.strip()
+        try:
+            r=requests.get("https://serpapi.com/search.json",params=params,
+                headers={"Accept":"application/json","User-Agent":"JobAgent/1.0"},timeout=(12,35))
+            r.raise_for_status()
+            data=r.json()
+            if data.get("error"):
+                raise HTTPException(502,f"SerpAPI: {data['error']}")
+            if data.get("search_metadata",{}).get("status")=="Error":
+                raise HTTPException(502,"تعذر إكمال البحث لدى SerpAPI. جرّب مرة أخرى بعد قليل.")
+        except requests.exceptions.ConnectTimeout:
+            if not searched: raise HTTPException(504,"تعذر الاتصال بخدمة البحث. تحقق من اتصال الخدمة ثم أعد المحاولة.")
+            break
+        except requests.exceptions.ReadTimeout:
+            if not searched: raise HTTPException(504,"استغرق بحث الوظائف وقتاً أطول من المتوقع لدى SerpAPI. أعد المحاولة بعد قليل.")
+            break
+        except requests.RequestException as e:
+            if not searched: raise HTTPException(502,f"تعذر الاتصال بخدمة البحث: {type(e).__name__}")
+            break
+        except ValueError:
+            if not searched: raise HTTPException(502,"وصل رد غير صالح من خدمة البحث. أعد المحاولة لاحقاً.")
+            break
+        searched.append(term)
+        for item in data.get("jobs_results",[]):
+            title=item.get("title",""); company=item.get("company_name",""); loc=item.get("location","")
+            link=item.get("share_link") or next((x.get("link","") for x in item.get("related_links",[]) if x.get("link")),"")
+            key=link.strip().lower() or "|".join((title.strip().lower(),company.strip().lower(),loc.strip().lower()))
+            if key and key not in seen:
+                seen.add(key); collected.append(item)
+    items=collected[:max(1,min(s.num,20))]
+    profile=get_profile(user)
+    cv=profile.get("cv",""); prefs=profile.get("preferences","")
     profile=get_profile(user)
     cv=profile.get("cv",""); prefs=profile.get("preferences","")
     items=data.get("jobs_results",[])

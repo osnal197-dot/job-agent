@@ -98,9 +98,35 @@ def search_jobs(s:SearchIn,user=Depends(auth)):
     if not SERP_KEY: raise HTTPException(503,"SERPAPI_KEY غير مضبوط")
     q=" ".join(x for x in [s.query,s.location] if x)
     try:
-        r=requests.get("https://serpapi.com/search.json",params={"engine":"google_jobs","q":q,"api_key":SERP_KEY,"hl":"ar","num":max(1,min(s.num,20))},timeout=25)
-        r.raise_for_status(); data=r.json()
-    except requests.RequestException as e: raise HTTPException(502,f"تعذر البحث: {e}")
+        # Google Jobs can take longer than ordinary Google searches.
+        # Separate connect/read timeouts prevent the old 25-second cutoff.
+        r=requests.get(
+            "https://serpapi.com/search.json",
+            params={
+                "engine":"google_jobs",
+                "q":q,
+                "api_key":SERP_KEY,
+                "hl":"ar",
+                "num":max(1,min(s.num,20))
+            },
+            headers={"Accept":"application/json","User-Agent":"JobAgent/1.0"},
+            timeout=(12,75)
+        )
+        r.raise_for_status()
+        data=r.json()
+        if data.get("error"):
+            raise HTTPException(502, f"SerpAPI: {data['error']}")
+        meta=data.get("search_metadata",{})
+        if meta.get("status") == "Error":
+            raise HTTPException(502, "تعذر إكمال البحث لدى SerpAPI. جرّب مرة أخرى بعد قليل.")
+    except requests.exceptions.ConnectTimeout:
+        raise HTTPException(504,"تعذر الاتصال بخدمة البحث. تحقق من اتصال الخدمة ثم أعد المحاولة.")
+    except requests.exceptions.ReadTimeout:
+        raise HTTPException(504,"استغرق بحث الوظائف وقتاً أطول من المتوقع لدى SerpAPI. لم يتم حفظ نتائج ناقصة؛ أعد المحاولة بعد قليل.")
+    except requests.RequestException as e:
+        raise HTTPException(502,f"تعذر الاتصال بخدمة البحث: {type(e).__name__}")
+    except ValueError:
+        raise HTTPException(502,"وصل رد غير صالح من خدمة البحث. أعد المحاولة لاحقاً.")
     profile=get_profile(user)
     cv=profile.get("cv",""); prefs=profile.get("preferences","")
     items=data.get("jobs_results",[])

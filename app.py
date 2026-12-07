@@ -287,7 +287,7 @@ def run_auto_search():
     if new_jobs and profile.get("email") and GMAIL_USER and GMAIL_APP_PASSWORD:
         try:
             msg=EmailMessage(); msg["From"]=GMAIL_USER; msg["To"]=profile["email"]; msg["Subject"]="Job Agent — فرص وظيفية جديدة"
-            msg.set_content("\\n\\n".join(f'{j["title"]} — {j["company"]} ({j["location"]})\\n{j["url"]}' for j in new_jobs[:15]))
+            msg.set_content("\n\n".join(f'{j["title"]} — {j["company"]} ({j["location"]})\n{j["url"]}' for j in new_jobs[:15]))
             with smtplib.SMTP_SSL("smtp.gmail.com",465,context=ssl.create_default_context()) as server:
                 server.login(GMAIL_USER,GMAIL_APP_PASSWORD); server.send_message(msg)
         except Exception: pass

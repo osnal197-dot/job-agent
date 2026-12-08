@@ -1,9 +1,10 @@
 import os, json, datetime as dt, smtplib, ssl, secrets, asyncio, re, time
 from email.message import EmailMessage
 from typing import Optional
+from io import BytesIO
 import requests
 from urllib.parse import urlparse
-from fastapi import FastAPI, HTTPException, Depends, Form
+from fastapi import FastAPI, HTTPException, Depends, Form, UploadFile, File
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
@@ -47,7 +48,11 @@ def init_db():
     c.execute("INSERT OR IGNORE INTO auto_settings(id) VALUES(1)")
     c.execute("""CREATE TABLE IF NOT EXISTS profile(
       id INTEGER PRIMARY KEY CHECK(id=1), cv TEXT DEFAULT '', preferences TEXT DEFAULT '',
-      name TEXT DEFAULT '', email TEXT DEFAULT '')""")
+      name TEXT DEFAULT '', email TEXT DEFAULT '', cv_filename TEXT DEFAULT '', cv_uploaded_at TEXT DEFAULT '')""")
+    try: c.execute("ALTER TABLE profile ADD COLUMN cv_filename TEXT DEFAULT ''")
+    except Exception: pass
+    try: c.execute("ALTER TABLE profile ADD COLUMN cv_uploaded_at TEXT DEFAULT ''")
+    except Exception: pass
     c.execute("INSERT OR IGNORE INTO profile(id) VALUES(1)")
     c.commit(); c.close()
 init_db()
@@ -97,8 +102,40 @@ def home():
 
 @app.get("/api/profile")
 def get_profile(user=Depends(auth)):
-    c=db(); row=c.execute("SELECT cv,preferences,name,email FROM profile WHERE id=1").fetchone(); c.close()
-    return dict(zip(["cv","preferences","name","email"],row)) if row else {}
+    c=db(); row=c.execute("SELECT cv,preferences,name,email,cv_filename,cv_uploaded_at FROM profile WHERE id=1").fetchone(); c.close()
+    return dict(zip(["cv","preferences","name","email","cv_filename","cv_uploaded_at"],row)) if row else {}
+
+@app.post("/api/profile/upload")
+async def upload_resume(file:UploadFile=File(...),user=Depends(auth)):
+    filename=(file.filename or "resume").strip()
+    ext=filename.lower().rsplit(".",1)[-1] if "." in filename else ""
+    if ext not in {"pdf","docx","txt"}:
+        raise HTTPException(400,"الصيغ المدعومة: PDF وDOCX وTXT. حوّل ملف DOC القديم إلى PDF أو DOCX.")
+    raw=await file.read(8*1024*1024+1)
+    if not raw: raise HTTPException(400,"الملف فارغ")
+    if len(raw)>8*1024*1024: raise HTTPException(413,"الحد الأقصى لحجم السيرة 8 ميجابايت")
+    try:
+        if ext=="txt":
+            text_value=raw.decode("utf-8-sig")
+        elif ext=="pdf":
+            from pypdf import PdfReader
+            reader=PdfReader(BytesIO(raw))
+            if reader.is_encrypted: raise ValueError("encrypted")
+            text_value="\\n".join((page.extract_text() or "") for page in reader.pages)
+        else:
+            from docx import Document
+            doc=Document(BytesIO(raw))
+            text_value="\\n".join(p.text for p in doc.paragraphs)
+            for row in doc.tables:
+                for cells in row.rows: text_value+="\\n"+" | ".join(cell.text for cell in cells.cells)
+    except Exception:
+        raise HTTPException(400,"تعذر قراءة الملف. تأكد أنه PDF نصي أو DOCX سليم وغير محمي بكلمة مرور.")
+    text_value="\\n".join(line.strip() for line in text_value.replace("\\x00","").splitlines() if line.strip())
+    if len(text_value)<40: raise HTTPException(400,"لم أستطع استخراج نص كافٍ من الملف. إذا كانت السيرة صوراً ممسوحة ضوئياً، حوّلها إلى PDF قابل للبحث أو TXT.")
+    if len(text_value)>60000: text_value=text_value[:60000]
+    now=dt.datetime.now(dt.timezone.utc).isoformat()
+    c=db(); c.execute("UPDATE profile SET cv=?,cv_filename=?,cv_uploaded_at=? WHERE id=1",(text_value,filename,now)); c.commit(); c.close()
+    return {"ok":True,"filename":filename,"characters":len(text_value),"uploaded_at":now,"message":"تم استخراج نص السيرة وحفظه في ملف المرشح لاستخدامه في تقييم الوظائف وتخصيص طلبات التقديم. لم يتم حفظ الملف الأصلي."}
 
 @app.put("/api/profile")
 def save_profile(p:ProfileIn,user=Depends(auth)):
@@ -346,7 +383,7 @@ def update_job(job_id:int,s:JobStatus,user=Depends(auth)):
 @app.post("/api/jobs/{job_id}/tailor")
 def tailor(job_id:int,user=Depends(auth)):
     c=db(); job=c.execute("SELECT title,company,description FROM jobs WHERE id=?",(job_id,)).fetchone()
-    p=c.execute("SELECT cv,preferences,name,email FROM profile WHERE id=1").fetchone(); c.close()
+    p=c.execute("SELECT cv,preferences,name,email,cv_filename,cv_uploaded_at FROM profile WHERE id=1").fetchone(); c.close()
     if not job: raise HTTPException(404,"الوظيفة غير موجودة")
     if not p or not p[0]: raise HTTPException(400,"أضف سيرتك الذاتية أولاً")
     result=ai("أنت خبير توظيف. خصص السيرة الذاتية التالية لتناسب الوظيفة دون اختلاق معلومات أو خبرات. اكتب بالعربية، احتفظ بالحقائق، ثم أضف رسالة تقديم قصيرة.\nالسيرة:\n"+p[0][:12000]+"\nتفضيلات المرشح:"+p[1]+"\nالوظيفة:"+job[0]+" لدى "+job[1]+"\nالوصف:"+job[2][:6000])

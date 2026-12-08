@@ -21,7 +21,7 @@ TURSO_URL=os.getenv("TURSO_DATABASE_URL","")
 TURSO_TOKEN=os.getenv("TURSO_AUTH_TOKEN","")
 GMAIL_USER=os.getenv("GMAIL_USER","")
 GMAIL_APP_PASSWORD=os.getenv("GMAIL_APP_PASSWORD","")
-MODEL=os.getenv("GEMINI_MODEL","gemini-2.5-flash")
+MODEL=os.getenv("GEMINI_MODEL","gemini-3.5-flash-lite")
 
 def db():
     if TURSO_URL and TURSO_TOKEN:
@@ -80,7 +80,14 @@ def auth(creds:HTTPBasicCredentials=Depends(security)):
 def ai(prompt):
     if not GEMINI_KEY: raise HTTPException(503,"GEMINI_API_KEY غير مضبوط")
     client=genai.Client(api_key=GEMINI_KEY)
-    response=client.models.generate_content(model=MODEL,contents=prompt)
+    try:
+        response=client.models.generate_content(model=MODEL,contents=prompt)
+    except Exception as exc:
+        message=str(exc).lower()
+        if "404" not in message and "no longer available" not in message and "not found" not in message:
+            raise
+        # Fallback for accounts where the configured legacy Gemini model is no longer enabled.
+        response=client.models.generate_content(model="gemini-3.5-flash-lite",contents=prompt)
     return response.text or ""
 
 class ProfileIn(BaseModel):

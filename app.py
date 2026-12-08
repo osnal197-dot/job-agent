@@ -219,7 +219,7 @@ def save_job_item(item,source,profile):
     location=(item.get("location") or "").strip(); link=(item.get("share_link") or item.get("link") or "").strip()
     desc=(item.get("description") or item.get("snippet") or "").strip()
     if not title or not link: return None
-    email_match=re.search(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}",desc,re.I)
+    email_match=re.search(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}",desc,re.I)
     contact_email=email_match.group(0) if email_match else ""
     score=score_job(title,company,desc,profile)
     c=db()

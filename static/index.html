@@ -34,7 +34,7 @@ button{background:var(--accent);color:#09221b;border:0;border-radius:11px;paddin
 <button onclick="discoverCompanies()">اكتشاف الشركات الآن</button><button class="secondary" onclick="loadCompanies()">تحديث القائمة</button>
 <div id="companymsg" class="note"></div><div id="companies"></div></details>
 
-<details class="card" open><summary><h2>👤 ملف المرشح والسيرة الذاتية</h2></summary><div class="row"><input id="name" placeholder="الاسم"><input id="email" placeholder="البريد الإلكتروني"></div><div class="row"><input id="resumeFile" type="file" accept=".pdf,.docx,.txt"><button class="secondary" onclick="uploadResume()">رفع السيرة الذاتية</button></div><div id="resumeStatus" class="note">PDF أو DOCX أو TXT — الحد الأقصى 8 ميجابايت. يستخرج النظام النص ويحفظه في ملفك.</div><details id="resumeEditor" class="resume-card"><summary>عرض / تعديل نص السيرة يدوياً</summary><textarea id="cv" placeholder="نص السيرة الذاتية"></textarea></details><textarea id="prefs" placeholder="تفضيلات الوظائف، الخبرات، المهارات، الراتب المتوقع..."></textarea><div id="resumeList"></div><div class="note">يمكنك حفظ حتى 5 ملفات. اختر ملفاً أساسياً للتقييم والإرسال.</div><button onclick="saveProfile()">حفظ بيانات التواصل والتفضيلات</button><span id="profilemsg" class="note"></span></details>
+<details class="card" open><summary><h2>👤 ملف المرشح والسيرة الذاتية</h2></summary><div class="row"><input id="name" placeholder="الاسم"><input id="email" placeholder="البريد الإلكتروني"></div><div class="row"><input id="resumeFile" type="file" accept=".pdf,.docx,.txt"><button class="secondary" onclick="uploadResume()">رفع السيرة الذاتية</button></div><div id="resumeStatus" class="note">PDF أو DOCX أو TXT — الحد الأقصى 8 ميجابايت. يستخرج النظام النص ويحفظه في ملفك.</div><textarea id="prefs" placeholder="تفضيلات الوظائف، الخبرات، المهارات، الراتب المتوقع..."></textarea><div id="resumeList"></div><div class="note">يمكنك حفظ حتى 5 ملفات. اختر ملفاً أساسياً للتقييم والإرسال.</div><button onclick="saveProfile()">حفظ بيانات التواصل والتفضيلات</button><span id="profilemsg" class="note"></span></details>
 <details class="card" open><summary><h2>📌 الوظائف المحفوظة</h2></summary><div id="jobs">سجّل الدخول ثم اضغط تحديث النتائج.</div></details>
 <details class="card" open><summary><h2>✉️ إعداد البريد وإرساله</h2></summary><input id="to" placeholder="البريد المستلم"><input id="subject" placeholder="عنوان البريد / اسم الوظيفة"><textarea id="body" placeholder="ملاحظات لرسالة التقديم أو نص الرسالة"></textarea><button onclick="draft()">إنشاء مسودة بالذكاء الاصطناعي</button><select id="resumeAttach"></select><button class="secondary" onclick="send()">إرسال البريد مع السيرة المحددة</button><div id="emailmsg" class="note"></div></details>
 </main>
@@ -70,7 +70,7 @@ async function uploadResume(){
  if(!input.files||!input.files[0]){status.textContent='اختر ملف السيرة أولاً';return}
  const form=new FormData();form.append('file',input.files[0]);status.textContent='جارٍ رفع الملف وحفظه بشكل خاص...';
  try{const r=await fetch('/api/profile/upload',{method:'POST',body:form});const d=await r.json().catch(()=>({detail:'تعذر قراءة رد الخادم'}));if(!r.ok)throw new Error(d.detail||'فشل رفع السيرة');
- input.value='';status.textContent='✓ تم رفع السيرة بنجاح: '+d.filename+' — هل تريد رفع ملف آخر؟';document.getElementById('cv').value='';document.getElementById('resumeEditor').open=false;await loadProfile();
+ input.value='';status.textContent='✓ تم رفع السيرة بنجاح: '+d.filename+' — هل تريد رفع ملف آخر؟';await loadProfile();
  }catch(e){status.textContent=e.message}
 }
 async function loadResumes(){
@@ -83,9 +83,9 @@ async function makePrimary(id){try{await api('/api/resumes/'+id+'/primary',{meth
 async function deleteResume(id){if(!confirm('حذف ملف السيرة هذا نهائياً؟'))return;try{await api('/api/resumes/'+id,{method:'DELETE'});await loadProfile()}catch(e){alert(e.message)}}
 
 async function loadProfile(){
- try{const p=await api('/api/profile');document.getElementById('name').value=p.name||'';document.getElementById('email').value=p.email||'';document.getElementById('cv').value=p.cv||'';document.getElementById('prefs').value=p.preferences||'';
+ try{const p=await api('/api/profile');document.getElementById('name').value=p.name||'';document.getElementById('email').value=p.email||'';document.getElementById('prefs').value=p.preferences||'';
  document.getElementById('resumeStatus').textContent=p.cv_filename?'✓ تم رفع السيرة: '+p.cv_filename+' — هل تريد رفعها مرة أخرى؟':'ارفع ملفك الأول، ويمكنك إضافة حتى 5 ملفات.';
- document.getElementById('resumeEditor').open=false;await loadResumes();
+ await loadResumes();
  }catch(e){document.getElementById('resumeStatus').textContent=e.message}
 }
 

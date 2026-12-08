@@ -53,6 +53,11 @@ def init_db():
     except Exception: pass
     try: c.execute("ALTER TABLE profile ADD COLUMN cv_uploaded_at TEXT DEFAULT ''")
     except Exception: pass
+    try: c.execute("ALTER TABLE jobs ADD COLUMN contact_email TEXT DEFAULT ''")
+    except Exception: pass
+    c.execute("""CREATE TABLE IF NOT EXISTS resumes(
+      id INTEGER PRIMARY KEY AUTOINCREMENT, filename TEXT NOT NULL, mime_type TEXT DEFAULT 'application/octet-stream',
+      content BLOB NOT NULL, extracted_text TEXT DEFAULT '', uploaded_at TEXT NOT NULL, is_primary INTEGER DEFAULT 0)""")
     c.execute("INSERT OR IGNORE INTO profile(id) VALUES(1)")
     c.commit(); c.close()
 init_db()
@@ -87,6 +92,8 @@ class EmailIn(BaseModel):
     to:str
     subject:str
     body:str
+    resume_id:Optional[int]=None
+    job_id:Optional[int]=None
 
 @app.get("/health")
 def health():
@@ -134,12 +141,46 @@ async def upload_resume(file:UploadFile=File(...),user=Depends(auth)):
     if len(text_value)<40: raise HTTPException(400,"لم أستطع استخراج نص كافٍ من الملف. إذا كانت السيرة صوراً ممسوحة ضوئياً، حوّلها إلى PDF قابل للبحث أو TXT.")
     if len(text_value)>60000: text_value=text_value[:60000]
     now=dt.datetime.now(dt.timezone.utc).isoformat()
-    c=db(); c.execute("UPDATE profile SET cv=?,cv_filename=?,cv_uploaded_at=? WHERE id=1",(text_value,filename,now)); c.commit(); c.close()
-    return {"ok":True,"filename":filename,"characters":len(text_value),"uploaded_at":now,"message":"تم استخراج نص السيرة وحفظه في ملف المرشح لاستخدامه في تقييم الوظائف وتخصيص طلبات التقديم. لم يتم حفظ الملف الأصلي."}
+    c=db()
+    count=c.execute("SELECT COUNT(*) FROM resumes").fetchone()[0]
+    if count>=5:
+        c.close(); raise HTTPException(409,"وصلت للحد الأعلى: 5 ملفات. احذف ملفاً قديماً أولاً.")
+    mime={"pdf":"application/pdf","docx":"application/vnd.openxmlformats-officedocument.wordprocessingml.document","txt":"text/plain"}[ext]
+    cur=c.execute("INSERT INTO resumes(filename,mime_type,content,extracted_text,uploaded_at,is_primary) VALUES(?,?,?,?,?,?)",
+      (filename,mime,raw,text_value,now,1 if count==0 else 0))
+    rid=getattr(cur,"lastrowid",None)
+    if count==0:
+        c.execute("UPDATE profile SET cv=?,cv_filename=?,cv_uploaded_at=? WHERE id=1",(text_value,filename,now))
+    c.commit(); c.close()
+    return {"ok":True,"id":rid,"filename":filename,"characters":len(text_value),"uploaded_at":now,"message":"تم حفظ الملف الأصلي والنص المستخرج بشكل خاص داخل حسابك."}
+
+@app.get("/api/resumes")
+def list_resumes(user=Depends(auth)):
+    c=db(); rows=c.execute("SELECT id,filename,mime_type,uploaded_at,is_primary FROM resumes ORDER BY is_primary DESC,id DESC").fetchall(); c.close()
+    return [dict(zip(["id","filename","mime_type","uploaded_at","is_primary"],r)) for r in rows]
+
+@app.post("/api/resumes/{resume_id}/primary")
+def set_primary_resume(resume_id:int,user=Depends(auth)):
+    c=db(); row=c.execute("SELECT filename,extracted_text,uploaded_at FROM resumes WHERE id=?",(resume_id,)).fetchone()
+    if not row: c.close(); raise HTTPException(404,"ملف السيرة غير موجود")
+    c.execute("UPDATE resumes SET is_primary=0"); c.execute("UPDATE resumes SET is_primary=1 WHERE id=?",(resume_id,))
+    c.execute("UPDATE profile SET cv=?,cv_filename=?,cv_uploaded_at=? WHERE id=1",(row[1],row[0],row[2]))
+    c.commit(); c.close(); return {"ok":True}
+
+@app.delete("/api/resumes/{resume_id}")
+def delete_resume(resume_id:int,user=Depends(auth)):
+    c=db(); row=c.execute("SELECT is_primary FROM resumes WHERE id=?",(resume_id,)).fetchone()
+    if not row: c.close(); raise HTTPException(404,"ملف السيرة غير موجود")
+    c.execute("DELETE FROM resumes WHERE id=?",(resume_id,))
+    if row[0]:
+        nxt=c.execute("SELECT id,filename,extracted_text,uploaded_at FROM resumes ORDER BY id DESC LIMIT 1").fetchone()
+        if nxt: c.execute("UPDATE resumes SET is_primary=1 WHERE id=?",(nxt[0],))
+        c.execute("UPDATE profile SET cv=?,cv_filename=?,cv_uploaded_at=? WHERE id=1",(nxt[2],nxt[1],nxt[3]) if nxt else ("","",""))
+    c.commit(); c.close(); return {"ok":True}
 
 @app.put("/api/profile")
 def save_profile(p:ProfileIn,user=Depends(auth)):
-    c=db(); c.execute("UPDATE profile SET cv=?,preferences=?,name=?,email=? WHERE id=1",(p.cv,p.preferences,p.name,p.email)); c.commit(); c.close()
+    c=db(); c.execute("UPDATE profile SET preferences=?,name=?,email=? WHERE id=1",(p.preferences,p.name,p.email)); c.commit(); c.close()
     return {"ok":True}
 
 def city_normalize(city):
@@ -178,14 +219,16 @@ def save_job_item(item,source,profile):
     location=(item.get("location") or "").strip(); link=(item.get("share_link") or item.get("link") or "").strip()
     desc=(item.get("description") or item.get("snippet") or "").strip()
     if not title or not link: return None
+    email_match=re.search(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}",desc,re.I)
+    contact_email=email_match.group(0) if email_match else ""
     score=score_job(title,company,desc,profile)
     c=db()
-    cur=c.execute("INSERT OR IGNORE INTO jobs(title,company,location,url,description,score,status,created_at,source) VALUES(?,?,?,?,?,?,?,?,?)",
-      (title,company,location,link,desc,score,"new",dt.datetime.now(dt.timezone.utc).isoformat(),source))
+    cur=c.execute("INSERT OR IGNORE INTO jobs(title,company,location,url,description,score,status,created_at,source,contact_email) VALUES(?,?,?,?,?,?,?,?,?,?)",
+      (title,company,location,link,desc,score,"new",dt.datetime.now(dt.timezone.utc).isoformat(),source,contact_email))
     is_new=(getattr(cur,"rowcount",0)==1)
-    row=c.execute("SELECT id,title,company,location,url,description,score,status,source FROM jobs WHERE url=?",(link,)).fetchone()
+    row=c.execute("SELECT id,title,company,location,url,description,score,status,source,contact_email FROM jobs WHERE url=?",(link,)).fetchone()
     c.commit(); c.close()
-    result=dict(zip(["id","title","company","location","url","description","score","status","source"],row)) if row else None
+    result=dict(zip(["id","title","company","location","url","description","score","status","source","contact_email"],row)) if row else None
     if result: result["is_new"]=is_new
     return result
 
@@ -347,7 +390,7 @@ def run_auto_search():
     if new_jobs and profile.get("email") and GMAIL_USER and GMAIL_APP_PASSWORD:
         try:
             msg=EmailMessage(); msg["From"]=GMAIL_USER; msg["To"]=profile["email"]; msg["Subject"]="Job Agent — فرص وظيفية جديدة"
-            msg.set_content("\n\n".join(f'{j["title"]} — {j["company"]} ({j["location"]})\n{j["url"]}' for j in new_jobs[:15]))
+            msg.set_content("\n\n".join(f'{j["title"]} — {j["company"]} ({j["location"]})\n{j["url"]}\nبريد توظيف محتمل: {j.get("contact_email") or "لم يظهر بريد في الإعلان"}' for j in new_jobs[:15]))
             with smtplib.SMTP_SSL("smtp.gmail.com",465,context=ssl.create_default_context()) as server:
                 server.login(GMAIL_USER,GMAIL_APP_PASSWORD); server.send_message(msg)
         except Exception: pass
@@ -371,8 +414,8 @@ async def start_auto_search_loop():
 
 @app.get("/api/jobs")
 def jobs(user=Depends(auth)):
-    c=db(); rows=c.execute("SELECT id,title,company,location,url,description,score,status,created_at,notes,source FROM jobs ORDER BY score DESC, id DESC LIMIT 300").fetchall(); c.close()
-    keys=["id","title","company","location","url","description","score","status","created_at","notes","source"]
+    c=db(); rows=c.execute("SELECT id,title,company,location,url,description,score,status,created_at,notes,source,contact_email FROM jobs ORDER BY score DESC, id DESC LIMIT 300").fetchall(); c.close()
+    keys=["id","title","company","location","url","description","score","status","created_at","notes","source","contact_email"]
     return [dict(zip(keys,r)) for r in rows]
 
 @app.patch("/api/jobs/{job_id}")
@@ -399,6 +442,11 @@ def email_draft(e:EmailIn,user=Depends(auth)):
 def send_email(e:EmailIn,user=Depends(auth)):
     if not GMAIL_USER or not GMAIL_APP_PASSWORD: raise HTTPException(503,"إعدادات Gmail غير مكتملة")
     msg=EmailMessage(); msg["From"]=GMAIL_USER; msg["To"]=e.to; msg["Subject"]=e.subject; msg.set_content(e.body)
+    if e.resume_id is not None:
+        c=db(); row=c.execute("SELECT filename,mime_type,content FROM resumes WHERE id=?",(e.resume_id,)).fetchone(); c.close()
+        if not row: raise HTTPException(404,"ملف السيرة المحدد غير موجود")
+        maintype,_,subtype=(row[1] or "application/octet-stream").partition("/")
+        msg.add_attachment(bytes(row[2]),maintype=maintype or "application",subtype=subtype or "octet-stream",filename=row[0])
     try:
         with smtplib.SMTP_SSL("smtp.gmail.com",465,context=ssl.create_default_context()) as server:
             server.login(GMAIL_USER,GMAIL_APP_PASSWORD); server.send_message(msg)

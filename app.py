@@ -121,16 +121,16 @@ async def upload_resume(file:UploadFile=File(...),user=Depends(auth)):
             from pypdf import PdfReader
             reader=PdfReader(BytesIO(raw))
             if reader.is_encrypted: raise ValueError("encrypted")
-            text_value="\\n".join((page.extract_text() or "") for page in reader.pages)
+            text_value="\n".join((page.extract_text() or "") for page in reader.pages)
         else:
             from docx import Document
             doc=Document(BytesIO(raw))
-            text_value="\\n".join(p.text for p in doc.paragraphs)
+            text_value="\n".join(p.text for p in doc.paragraphs)
             for row in doc.tables:
-                for cells in row.rows: text_value+="\\n"+" | ".join(cell.text for cell in cells.cells)
+                for cells in row.rows: text_value+="\n"+" | ".join(cell.text for cell in cells.cells)
     except Exception:
         raise HTTPException(400,"تعذر قراءة الملف. تأكد أنه PDF نصي أو DOCX سليم وغير محمي بكلمة مرور.")
-    text_value="\\n".join(line.strip() for line in text_value.replace("\\x00","").splitlines() if line.strip())
+    text_value="\n".join(line.strip() for line in text_value.replace("\x00","").splitlines() if line.strip())
     if len(text_value)<40: raise HTTPException(400,"لم أستطع استخراج نص كافٍ من الملف. إذا كانت السيرة صوراً ممسوحة ضوئياً، حوّلها إلى PDF قابل للبحث أو TXT.")
     if len(text_value)>60000: text_value=text_value[:60000]
     now=dt.datetime.now(dt.timezone.utc).isoformat()

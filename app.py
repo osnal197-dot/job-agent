@@ -59,6 +59,15 @@ def init_db():
       id INTEGER PRIMARY KEY AUTOINCREMENT, filename TEXT NOT NULL, mime_type TEXT DEFAULT 'application/octet-stream',
       content BLOB NOT NULL, extracted_text TEXT DEFAULT '', uploaded_at TEXT NOT NULL, is_primary INTEGER DEFAULT 0)""")
     c.execute("INSERT OR IGNORE INTO profile(id) VALUES(1)")
+    # Preserve the text-only CV uploaded before multi-file storage as a downloadable TXT attachment.
+    legacy=c.execute("SELECT cv,cv_filename,cv_uploaded_at FROM profile WHERE id=1").fetchone()
+    existing=c.execute("SELECT COUNT(*) FROM resumes").fetchone()[0]
+    if legacy and legacy[0] and not existing:
+        legacy_name=legacy[1] or "resume-existing.txt"
+        if not legacy_name.lower().endswith(".txt"): legacy_name=legacy_name.rsplit(".",1)[0]+".txt"
+        legacy_date=legacy[2] or dt.datetime.now(dt.timezone.utc).isoformat()
+        c.execute("INSERT INTO resumes(filename,mime_type,content,extracted_text,uploaded_at,is_primary) VALUES(?,?,?,?,?,1)",
+          (legacy_name,"text/plain",legacy[0].encode("utf-8"),legacy[0],legacy_date))
     c.commit(); c.close()
 init_db()
 

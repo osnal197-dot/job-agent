@@ -4,43 +4,49 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Job Agent | مساعد الوظائف</title>
 <style>
-:root{color-scheme:dark;--bg:#10151d;--card:#1a2430;--accent:#57d6b2;--muted:#9eacbb}
-*{box-sizing:border-box}body{margin:0;background:linear-gradient(145deg,#10151d,#15202b);color:#f3f6f8;font-family:system-ui,Tahoma,Arial}
-header{padding:22px 5%;border-bottom:1px solid #2b3947;display:flex;justify-content:space-between;align-items:center;gap:12px}h1{font-size:1.45rem;margin:0;color:var(--accent)}header span{color:var(--muted)}
-main{max-width:1100px;margin:auto;padding:20px;display:grid;gap:16px}.card{background:var(--card);border:1px solid #2b3947;border-radius:16px;padding:18px}h2{margin:0 0 14px;font-size:1.1rem}
-input,textarea,select{width:100%;background:#101820;color:white;border:1px solid #3a4b5b;border-radius:9px;padding:11px;margin:5px 0;font:inherit}textarea{min-height:115px}
-button{background:var(--accent);color:#10201c;border:0;border-radius:9px;padding:11px 16px;font-weight:700;cursor:pointer;margin:5px 0}button.secondary{background:#344454;color:white}.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}.job{padding:14px;border:1px solid #354655;border-radius:12px;margin:10px 0}.job h3{margin:0 0 6px}.job small{color:var(--muted)}.score{color:var(--accent);font-weight:bold}.job a{color:var(--accent)}.status{color:#ffcf70}.result{white-space:pre-wrap;line-height:1.8;background:#101820;padding:12px;border-radius:10px}.note{color:var(--muted);font-size:.9rem}
+:root{color-scheme:dark;--bg:#0b1118;--panel:#141e29;--line:#2b3b4c;--accent:#65e0bd;--muted:#9aabba;--text:#eef5f8}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 12% 0%,#183044 0,transparent 38%),linear-gradient(145deg,#0b1118,#101a25 55%,#0c141d);color:var(--text);font-family:system-ui,Tahoma,Arial;min-height:100vh}
+header{padding:24px clamp(16px,5vw,60px);border-bottom:1px solid #263747;display:flex;justify-content:space-between;align-items:center;gap:12px;background:#0d1722e8;position:sticky;top:0;z-index:10}
+h1{font-size:1.55rem;margin:0;color:var(--accent)}header span{color:var(--muted)}main{max-width:1120px;margin:auto;padding:24px 16px 60px;display:grid;gap:14px}
+.card{background:linear-gradient(145deg,#182635f2,#121d28f5);border:1px solid var(--line);border-radius:18px;padding:0;overflow:hidden;box-shadow:0 12px 34px #0002}
+.card>summary{cursor:pointer;list-style:none;padding:18px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px}.card>summary::-webkit-details-marker{display:none}.card>summary:after{content:"＋";color:var(--accent);font-size:1.2rem}.card[open]>summary:after{content:"−"}.card>summary h2{margin:0;font-size:1.05rem}.card[open]>summary{border-bottom:1px solid #293a49}
+.card>summary~*{margin-left:20px;margin-right:20px}.card>summary~*:last-child{margin-bottom:20px}
+input,textarea,select{width:100%;background:#0c151e;color:white;border:1px solid #34495a;border-radius:11px;padding:12px;margin:5px 0;font:inherit;min-width:0}input:focus,textarea:focus,select:focus{outline:2px solid #65e0bd55;border-color:var(--accent)}textarea{min-height:110px}
+button{background:var(--accent);color:#09221b;border:0;border-radius:11px;padding:11px 16px;font-weight:750;cursor:pointer;margin:5px 3px}button.secondary{background:#2b4052;color:#eaf3f7}.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
+.job{padding:15px;border:1px solid #34495a;border-radius:14px;margin:10px 0;background:#0f1a25}.job h3{margin:0 0 7px}.job small,.note{color:var(--muted)}.score{color:var(--accent);font-weight:bold}.job a{color:var(--accent)}.status{color:#ffd17d}.note{font-size:.9rem;line-height:1.7}
+.resume-card{padding:13px;border:1px solid #34495a;border-radius:12px;margin:8px 0;background:#0d1822}.resume-card strong{display:block;overflow-wrap:anywhere}.file-input{display:none}.empty{padding:15px;border:1px dashed #3b5265;border-radius:12px;color:var(--muted);text-align:center}
+@media(max-width:600px){header{padding:16px}main{padding:14px 10px 40px}.card>summary{padding:16px}.card>summary~*{margin-left:14px;margin-right:14px}.card>summary~*:last-child{margin-bottom:14px}}
 </style></head>
 <body><header><div><h1>Job Agent</h1><span>مساعدك الذكي للبحث عن الوظائف</span></div><span>Gemini · Turso</span></header>
 <main>
-<section class="card"><h2>🔎 البحث عن وظائف</h2><div class="row"><input id="query" placeholder="المسمى الوظيفي / المجال"><input id="location" placeholder="المدينة أو الدولة"><input id="num" type="number" min="1" max="20" value="10"></div><button onclick="search()">ابدأ البحث والتقييم</button><button class="secondary" onclick="loadJobs()">تحديث النتائج</button><div id="searchmsg" class="note"></div></section>
-<section class="card"><h2>⏱️ البحث التلقائي والتنبيهات</h2>
+<details class="card" open><summary><h2>🔎 البحث عن وظائف</h2></summary><div class="row"><input id="query" placeholder="المسمى الوظيفي / المجال"><input id="location" placeholder="المدينة أو الدولة"><input id="num" type="number" min="1" max="20" value="10"></div><button onclick="search()">ابدأ البحث والتقييم</button><button class="secondary" onclick="loadJobs()">تحديث النتائج</button><div id="searchmsg" class="note"></div></details>
+<details class="card" open><summary><h2>⏱️ البحث التلقائي والتنبيهات</h2></summary>
 <div class="row"><input id="autoquery" placeholder="المسمى الوظيفي الذي تريد متابعته"><select id="autohours"><option value="6">كل 6 ساعات</option><option value="12">كل 12 ساعة</option><option value="24">كل 24 ساعة</option></select></div>
 <p class="note">المدن المستهدفة: ينبع، الجبيل، جدة. تنبيه: الجدولة تعمل داخل الخدمة؛ وقد تتوقف مؤقتاً عندما تدخل خدمة Render المجانية في وضع السكون.</p>
 <label><input id="autoenabled" type="checkbox" style="width:auto"> تفعيل البحث التلقائي</label><br>
-<button onclick="saveAuto()">حفظ إعدادات البحث التلقائي</button><button class="secondary" onclick="runAutoNow()">فحص الآن</button><div id="automsg" class="note">جارٍ تحميل الحالة...</div></section>
-<section class="card"><h2>🌐 البحث في منصات الوظائف</h2>
+<button onclick="saveAuto()">حفظ إعدادات البحث التلقائي</button><button class="secondary" onclick="runAutoNow()">فحص الآن</button><div id="automsg" class="note">جارٍ تحميل الحالة...</div></details>
+<details class="card" open><summary><h2>🌐 البحث في منصات الوظائف</h2></summary>
 <div class="row"><select id="platform"><option>LinkedIn</option><option>Bayt</option><option>Indeed</option><option>GulfTalent</option><option>Naukrigulf</option><option>Jadarat</option></select><input id="platformquery" placeholder="المسمى الوظيفي"><input id="platformcity" placeholder="المدينة (اختياري)"></div>
 <button onclick="platformSearch()">ابحث في المنصة المحددة</button><div id="platformmsg" class="note"></div>
-<p class="note">نتائج الصفحات العامة المفهرسة فقط؛ لا يتم تجاوز تسجيل الدخول أو قيود المنصات. تحقق من الإعلان قبل التقديم.</p></section>
-<section class="card"><h2>🏢 اكتشاف الشركات في ينبع والجبيل وجدة</h2>
+<p class="note">نتائج الصفحات العامة المفهرسة فقط؛ لا يتم تجاوز تسجيل الدخول أو قيود المنصات. تحقق من الإعلان قبل التقديم.</p></details>
+<details class="card" open><summary><h2>🏢 اكتشاف الشركات في ينبع والجبيل وجدة</h2></summary>
 <p class="note">يشمل البحث الصناعة والمختبرات والصيانة والمقاولات واللوجستيات والصحة والتقنية.</p>
 <button onclick="discoverCompanies()">اكتشاف الشركات الآن</button><button class="secondary" onclick="loadCompanies()">تحديث القائمة</button>
-<div id="companymsg" class="note"></div><div id="companies"></div></section>
+<div id="companymsg" class="note"></div><div id="companies"></div></details>
 
-<section class="card"><h2>👤 ملف المرشح والسيرة الذاتية</h2><div class="row"><input id="name" placeholder="الاسم"><input id="email" placeholder="البريد الإلكتروني"></div><div class="row"><input id="resumeFile" type="file" accept=".pdf,.docx,.txt"><button class="secondary" onclick="uploadResume()">رفع السيرة الذاتية</button></div><div id="resumeStatus" class="note">PDF أو DOCX أو TXT — الحد الأقصى 8 ميجابايت. يستخرج النظام النص ويحفظه في ملفك.</div><textarea id="cv" placeholder="أو الصق نص سيرتك الذاتية هنا"></textarea><textarea id="prefs" placeholder="تفضيلات الوظائف، الخبرات، المهارات، الراتب المتوقع..."></textarea><button onclick="saveProfile()">حفظ الملف</button><span id="profilemsg" class="note"></span></section>
-<section class="card"><h2>📌 الوظائف المحفوظة</h2><div id="jobs">سجّل الدخول ثم اضغط تحديث النتائج.</div></section>
-<section class="card"><h2>✉️ إعداد البريد وإرساله</h2><input id="to" placeholder="البريد المستلم"><input id="subject" placeholder="عنوان البريد / اسم الوظيفة"><textarea id="body" placeholder="ملاحظات لرسالة التقديم أو نص الرسالة"></textarea><button onclick="draft()">إنشاء مسودة بالذكاء الاصطناعي</button><button class="secondary" onclick="send()">إرسال البريد</button><div id="emailmsg" class="note"></div></section>
+<details class="card" open><summary><h2>👤 ملف المرشح والسيرة الذاتية</h2></summary><div class="row"><input id="name" placeholder="الاسم"><input id="email" placeholder="البريد الإلكتروني"></div><div class="row"><input id="resumeFile" type="file" accept=".pdf,.docx,.txt"><button class="secondary" onclick="uploadResume()">رفع السيرة الذاتية</button></div><div id="resumeStatus" class="note">PDF أو DOCX أو TXT — الحد الأقصى 8 ميجابايت. يستخرج النظام النص ويحفظه في ملفك.</div><details id="resumeEditor" class="resume-card"><summary>عرض / تعديل نص السيرة يدوياً</summary><textarea id="cv" placeholder="نص السيرة الذاتية"></textarea></details><textarea id="prefs" placeholder="تفضيلات الوظائف، الخبرات، المهارات، الراتب المتوقع..."></textarea><div id="resumeList"></div><div class="note">يمكنك حفظ حتى 5 ملفات. اختر ملفاً أساسياً للتقييم والإرسال.</div><button onclick="saveProfile()">حفظ بيانات التواصل والتفضيلات</button><span id="profilemsg" class="note"></span></details>
+<details class="card" open><summary><h2>📌 الوظائف المحفوظة</h2></summary><div id="jobs">سجّل الدخول ثم اضغط تحديث النتائج.</div></details>
+<details class="card" open><summary><h2>✉️ إعداد البريد وإرساله</h2></summary><input id="to" placeholder="البريد المستلم"><input id="subject" placeholder="عنوان البريد / اسم الوظيفة"><textarea id="body" placeholder="ملاحظات لرسالة التقديم أو نص الرسالة"></textarea><button onclick="draft()">إنشاء مسودة بالذكاء الاصطناعي</button><select id="resumeAttach"></select><button class="secondary" onclick="send()">إرسال البريد مع السيرة المحددة</button><div id="emailmsg" class="note"></div></details>
 </main>
 <script>
 async function api(path,opts={}){let r=await fetch(path,{...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});if(r.status===401){alert('سيطلب المتصفح اسم المستخدم وكلمة المرور');location.reload()}let d=await r.json().catch(()=>({detail:'خطأ'}));if(!r.ok)throw Error(d.detail||'حدث خطأ');return d}
 async function search(){let m=document.getElementById('searchmsg');m.textContent='جاري البحث...';try{let d=await api('/api/search',{method:'POST',body:JSON.stringify({query:document.getElementById('query').value,location:document.getElementById('location').value,num:Number(document.getElementById('num').value)})});m.textContent=d.count?('تم حفظ '+d.count+' نتيجة. '+(d.message||'')):(d.message||'لم تظهر نتائج لهذا البحث.');loadJobs()}catch(e){m.textContent=e.message}}
 async function loadJobs(){try{let a=await api('/api/jobs');document.getElementById('jobs').innerHTML=a.map(j=>'<div class="job"><h3>'+esc(j.title)+' — '+esc(j.company)+'</h3><small>'+esc(j.location)+' · '+esc(j.source||'Google Jobs')+' · <span class="score">التوافق '+j.score+'%</span> · <span class="status">'+esc(j.status)+'</span></small><p>'+esc((j.description||'').slice(0,420))+'</p>'+(j.url?'<a target="_blank" rel="noopener" href="'+esc(j.url)+'">فتح إعلان الوظيفة</a>':'')+'<div><button onclick="tailor('+j.id+')">تخصيص السيرة</button><button class="secondary" onclick="status('+j.id+')">تغيير الحالة</button></div></div>').join('')||'لا توجد وظائف محفوظة'}catch(e){document.getElementById('jobs').textContent=e.message}}
-async function saveProfile(){try{await api('/api/profile',{method:'PUT',body:JSON.stringify({name:document.getElementById('name').value,email:document.getElementById('email').value,cv:document.getElementById('cv').value,preferences:document.getElementById('prefs').value})});document.getElementById('profilemsg').textContent='تم الحفظ'}catch(e){profilemsg.textContent=e.message}}
+async function saveProfile(){try{await api('/api/profile',{method:'PUT',body:JSON.stringify({name:document.getElementById('name').value,email:document.getElementById('email').value,preferences:document.getElementById('prefs').value})});document.getElementById('profilemsg').textContent='تم الحفظ'}catch(e){profilemsg.textContent=e.message}}
 async function tailor(id){try{let d=await api('/api/jobs/'+id+'/tailor',{method:'POST'});showResult(d.result)}catch(e){alert(e.message)}}
 async function status(id){let s=prompt('الحالة: new / applied / interview / rejected / saved','applied');if(!s)return;try{await api('/api/jobs/'+id,{method:'PATCH',body:JSON.stringify({status:s,notes:''})});loadJobs()}catch(e){alert(e.message)}}
 async function draft(){try{let d=await api('/api/email/draft',{method:'POST',body:JSON.stringify({to:document.getElementById('to').value,subject:document.getElementById('subject').value,body:document.getElementById('body').value})});document.getElementById('body').value=d.body;document.getElementById('emailmsg').textContent='تم إعداد المسودة'}catch(e){emailmsg.textContent=e.message}}
-async function send(){try{await api('/api/email/send',{method:'POST',body:JSON.stringify({to:to.value,subject:subject.value,body:body.value})});emailmsg.textContent='تم إرسال البريد بنجاح'}catch(e){emailmsg.textContent=e.message}}
+async function send(){try{if(!confirm('تأكيد إرسال البريد إلى '+to.value+' وإرفاق السيرة المحددة؟'))return;await api('/api/email/send',{method:'POST',body:JSON.stringify({to:to.value,subject:subject.value,body:body.value,resume_id:Number(document.getElementById('resumeAttach').value)||null})});emailmsg.textContent='تم إرسال البريد والسيرة بنجاح'}catch(e){emailmsg.textContent=e.message}}
 function showResult(t){let w=window.open('','_blank');w.document.write('<meta charset="utf-8"><title>السيرة المخصصة</title><pre style="white-space:pre-wrap;font:16px system-ui;direction:rtl;padding:20px">'+esc(t)+'</pre>')}
 function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 
@@ -55,26 +61,26 @@ function renderCompanies(a){document.getElementById('companies').innerHTML=a.map
 loadJobs();loadAuto();loadCompanies();loadProfile();
 
 async function uploadResume(){
- const input=document.getElementById('resumeFile'), status=document.getElementById('resumeStatus');
+ const input=document.getElementById('resumeFile'),status=document.getElementById('resumeStatus');
  if(!input.files||!input.files[0]){status.textContent='اختر ملف السيرة أولاً';return}
- const form=new FormData();form.append('file',input.files[0]);
- status.textContent='جارٍ رفع السيرة واستخراج النص...';
- try{
-  const r=await fetch('/api/profile/upload',{method:'POST',body:form});
-  const d=await r.json().catch(()=>({detail:'تعذر قراءة رد الخادم'}));
-  if(!r.ok)throw new Error(d.detail||'فشل رفع السيرة');
-  status.textContent='تم رفع '+d.filename+' واستخراج '+d.characters+' حرفاً وحفظه في ملفك. '+d.message;
-  await loadProfile();
+ const form=new FormData();form.append('file',input.files[0]);status.textContent='جارٍ رفع الملف وحفظه بشكل خاص...';
+ try{const r=await fetch('/api/profile/upload',{method:'POST',body:form});const d=await r.json().catch(()=>({detail:'تعذر قراءة رد الخادم'}));if(!r.ok)throw new Error(d.detail||'فشل رفع السيرة');
+ input.value='';status.textContent='✓ تم رفع السيرة بنجاح: '+d.filename+' — هل تريد رفع ملف آخر؟';document.getElementById('cv').value='';document.getElementById('resumeEditor').open=false;await loadProfile();
  }catch(e){status.textContent=e.message}
 }
+async function loadResumes(){
+ try{const a=await api('/api/resumes');const box=document.getElementById('resumeList'),sel=document.getElementById('resumeAttach');
+ box.innerHTML=a.map(x=>'<div class="resume-card"><strong>'+esc(x.filename)+'</strong><span class="note">'+(x.is_primary?'السيرة الأساسية':'ملف إضافي')+' · '+esc(x.uploaded_at||'')+'</span><div><button class="secondary" onclick="makePrimary('+x.id+')">'+(x.is_primary?'أساسي ✓':'اجعله الأساسي')+'</button><button class="secondary" onclick="deleteResume('+x.id+')">حذف</button></div></div>').join('')||'<div class="empty">لم ترفع أي سيرة بعد</div>';
+ sel.innerHTML=a.map(x=>'<option value="'+x.id+'">'+esc(x.filename)+(x.is_primary?' (أساسي)':'')+'</option>').join('')||'<option value="">لا توجد سيرة</option>';
+ }catch(e){document.getElementById('resumeList').textContent=e.message}
+}
+async function makePrimary(id){try{await api('/api/resumes/'+id+'/primary',{method:'POST'});await loadProfile()}catch(e){alert(e.message)}}
+async function deleteResume(id){if(!confirm('حذف ملف السيرة هذا نهائياً؟'))return;try{await api('/api/resumes/'+id,{method:'DELETE'});await loadProfile()}catch(e){alert(e.message)}}
+
 async function loadProfile(){
- try{
-  const p=await api('/api/profile');
-  document.getElementById('name').value=p.name||'';
-  document.getElementById('email').value=p.email||'';
-  document.getElementById('cv').value=p.cv||'';
-  document.getElementById('prefs').value=p.preferences||'';
-  if(p.cv_filename)document.getElementById('resumeStatus').textContent='السيرة المحفوظة: '+p.cv_filename+' · '+(p.cv_uploaded_at||'');
+ try{const p=await api('/api/profile');document.getElementById('name').value=p.name||'';document.getElementById('email').value=p.email||'';document.getElementById('cv').value=p.cv||'';document.getElementById('prefs').value=p.preferences||'';
+ document.getElementById('resumeStatus').textContent=p.cv_filename?'✓ تم رفع السيرة: '+p.cv_filename+' — هل تريد رفعها مرة أخرى؟':'ارفع ملفك الأول، ويمكنك إضافة حتى 5 ملفات.';
+ document.getElementById('resumeEditor').open=false;await loadResumes();
  }catch(e){document.getElementById('resumeStatus').textContent=e.message}
 }
 

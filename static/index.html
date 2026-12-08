@@ -28,7 +28,7 @@ button{background:var(--accent);color:#10201c;border:0;border-radius:9px;padding
 <button onclick="discoverCompanies()">اكتشاف الشركات الآن</button><button class="secondary" onclick="loadCompanies()">تحديث القائمة</button>
 <div id="companymsg" class="note"></div><div id="companies"></div></section>
 
-<section class="card"><h2>👤 ملف المرشح والسيرة الذاتية</h2><div class="row"><input id="name" placeholder="الاسم"><input id="email" placeholder="البريد الإلكتروني"></div><textarea id="cv" placeholder="الصق سيرتك الذاتية هنا"></textarea><textarea id="prefs" placeholder="تفضيلات الوظائف، الخبرات، المهارات، الراتب المتوقع..."></textarea><button onclick="saveProfile()">حفظ الملف</button><span id="profilemsg" class="note"></span></section>
+<section class="card"><h2>👤 ملف المرشح والسيرة الذاتية</h2><div class="row"><input id="name" placeholder="الاسم"><input id="email" placeholder="البريد الإلكتروني"></div><div class="row"><input id="resumeFile" type="file" accept=".pdf,.docx,.txt"><button class="secondary" onclick="uploadResume()">رفع السيرة الذاتية</button></div><div id="resumeStatus" class="note">PDF أو DOCX أو TXT — الحد الأقصى 8 ميجابايت. يستخرج النظام النص ويحفظه في ملفك.</div><textarea id="cv" placeholder="أو الصق نص سيرتك الذاتية هنا"></textarea><textarea id="prefs" placeholder="تفضيلات الوظائف، الخبرات، المهارات، الراتب المتوقع..."></textarea><button onclick="saveProfile()">حفظ الملف</button><span id="profilemsg" class="note"></span></section>
 <section class="card"><h2>📌 الوظائف المحفوظة</h2><div id="jobs">سجّل الدخول ثم اضغط تحديث النتائج.</div></section>
 <section class="card"><h2>✉️ إعداد البريد وإرساله</h2><input id="to" placeholder="البريد المستلم"><input id="subject" placeholder="عنوان البريد / اسم الوظيفة"><textarea id="body" placeholder="ملاحظات لرسالة التقديم أو نص الرسالة"></textarea><button onclick="draft()">إنشاء مسودة بالذكاء الاصطناعي</button><button class="secondary" onclick="send()">إرسال البريد</button><div id="emailmsg" class="note"></div></section>
 </main>
@@ -52,5 +52,30 @@ async function discoverCompanies(){try{document.getElementById('companymsg').tex
 async function loadCompanies(){try{let d=await api('/api/companies');renderCompanies(d)}catch(e){document.getElementById('companies').textContent=e.message}}
 function renderCompanies(a){document.getElementById('companies').innerHTML=a.map(x=>'<div class="job"><h3>'+esc(x.name)+'</h3><small>'+esc(x.city)+' · '+esc(x.sector)+' · '+esc(x.status||'يحتاج تحقق')+'</small><p>'+esc(x.snippet||'')+'</p>'+(x.url?'<a href="'+esc(x.url)+'" target="_blank" rel="noopener">زيارة المصدر</a>':'')+'</div>').join('')||'لا توجد شركات محفوظة بعد'}
 
-loadJobs();loadAuto();loadCompanies();
+loadJobs();loadAuto();loadCompanies();loadProfile();
+
+async function uploadResume(){
+ const input=document.getElementById('resumeFile'), status=document.getElementById('resumeStatus');
+ if(!input.files||!input.files[0]){status.textContent='اختر ملف السيرة أولاً';return}
+ const form=new FormData();form.append('file',input.files[0]);
+ status.textContent='جارٍ رفع السيرة واستخراج النص...';
+ try{
+  const r=await fetch('/api/profile/upload',{method:'POST',body:form});
+  const d=await r.json().catch(()=>({detail:'تعذر قراءة رد الخادم'}));
+  if(!r.ok)throw new Error(d.detail||'فشل رفع السيرة');
+  status.textContent='تم رفع '+d.filename+' واستخراج '+d.characters+' حرفاً وحفظه في ملفك. '+d.message;
+  await loadProfile();
+ }catch(e){status.textContent=e.message}
+}
+async function loadProfile(){
+ try{
+  const p=await api('/api/profile');
+  document.getElementById('name').value=p.name||'';
+  document.getElementById('email').value=p.email||'';
+  document.getElementById('cv').value=p.cv||'';
+  document.getElementById('prefs').value=p.preferences||'';
+  if(p.cv_filename)document.getElementById('resumeStatus').textContent='السيرة المحفوظة: '+p.cv_filename+' · '+(p.cv_uploaded_at||'');
+ }catch(e){document.getElementById('resumeStatus').textContent=e.message}
+}
+
 </script></body></html>

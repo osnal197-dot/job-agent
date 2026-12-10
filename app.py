@@ -1,10 +1,10 @@
-import os, json, datetime as dt, smtplib, imaplib, email, ssl, secrets, asyncio, re, time
+import os, json, datetime as dt, smtplib, imaplib, email, ssl, secrets, asyncio, re, time, base64, hashlib
 from email.message import EmailMessage
 from email.header import decode_header
 from typing import Optional
 from io import BytesIO
 import requests
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlencode
 from fastapi import FastAPI, HTTPException, Depends, Form, UploadFile, File, Header
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -130,6 +130,11 @@ def init_db():
             "INSERT INTO resumes(filename,mime_type,content,extracted_text,uploaded_at,is_primary,doc_type) VALUES(?,?,?,?,?,1,'cv')",
             (legacy_name, "text/plain", legacy[0].encode("utf-8"), legacy[0], legacy_date),
         )
+    c.execute("""CREATE TABLE IF NOT EXISTS gmail_oauth_tokens(
+      id INTEGER PRIMARY KEY CHECK(id=1), refresh_token TEXT NOT NULL,
+      email TEXT DEFAULT '', updated_at TEXT NOT NULL)""")
+    c.execute("""CREATE TABLE IF NOT EXISTS gmail_oauth_state(
+      state TEXT PRIMARY KEY, created_at TEXT NOT NULL)""")
     c.commit()
     c.close()
 
@@ -146,6 +151,143 @@ def auth(creds: HTTPBasicCredentials = Depends(security)):
             headers={"WWW-Authenticate": "Basic"},
         )
     return creds.username
+
+
+def _gmail_oauth_configured() -> bool:
+    return bool(os.getenv("GMAIL_OAUTH_CLIENT_ID", "").strip() and os.getenv("GMAIL_OAUTH_CLIENT_SECRET", "").strip())
+
+
+def _gmail_redirect_uri() -> str:
+    return os.getenv("GMAIL_OAUTH_REDIRECT_URI", "https://job-agent-xdq3.onrender.com/api/gmail/oauth/callback").strip()
+
+
+def _gmail_fernet():
+    from cryptography.fernet import Fernet
+    secret = os.getenv("GMAIL_OAUTH_CLIENT_SECRET", "")
+    if not secret:
+        raise RuntimeError("إعدادات ربط Gmail غير مكتملة")
+    key = base64.urlsafe_b64encode(hashlib.sha256((secret + "|job-agent-gmail-refresh-token-v1").encode("utf-8")).digest())
+    return Fernet(key)
+
+
+def _encrypt_gmail_refresh_token(token: str) -> str:
+    return _gmail_fernet().encrypt(token.encode("utf-8")).decode("ascii")
+
+
+def _decrypt_gmail_refresh_token(token: str) -> str:
+    try:
+        return _gmail_fernet().decrypt(token.encode("ascii")).decode("utf-8")
+    except Exception:
+        raise RuntimeError("تعذر فك تشفير ربط Gmail. أعد ربط الحساب بعد التأكد من ثبات بيانات OAuth في Render.")
+
+
+@app.get("/api/gmail/status")
+def gmail_status(user=Depends(auth)):
+    c=db(); row=c.execute("SELECT email, updated_at FROM gmail_oauth_tokens WHERE id=1").fetchone(); c.close()
+    return {"configured":_gmail_oauth_configured(),"connected":bool(row),"email":row[0] if row else "","updated_at":row[1] if row else ""}
+
+
+@app.post("/api/gmail/connect")
+def gmail_connect(user=Depends(auth)):
+    if not _gmail_oauth_configured():
+        raise HTTPException(503,"أضف GMAIL_OAUTH_CLIENT_ID وGMAIL_OAUTH_CLIENT_SECRET في Render أولاً.")
+    state=secrets.token_urlsafe(32); now=dt.datetime.now(dt.timezone.utc).isoformat()
+    c=db(); c.execute("DELETE FROM gmail_oauth_state"); c.execute("INSERT INTO gmail_oauth_state(state,created_at) VALUES(?,?)",(state,now)); c.commit(); c.close()
+    params={"client_id":os.getenv("GMAIL_OAUTH_CLIENT_ID","").strip(),"redirect_uri":_gmail_redirect_uri(),
+      "response_type":"code","scope":"https://www.googleapis.com/auth/gmail.send","access_type":"offline",
+      "prompt":"consent","include_granted_scopes":"true","state":state}
+    return {"authorization_url":"https://accounts.google.com/o/oauth2/v2/auth?"+urlencode(params)}
+
+
+@app.get("/api/gmail/oauth/callback", response_class=HTMLResponse)
+def gmail_oauth_callback(code:str="",state:str="",error:str=""):
+    if error or not code or not state or not _gmail_oauth_configured():
+        return HTMLResponse("<html><meta charset='utf-8'><body dir='rtl'><h3>لم يكتمل ربط Gmail</h3><p>ارجع إلى Job Agent وحاول ربط الحساب مجدداً.</p><a href='/'>العودة للتطبيق</a></body></html>",status_code=400)
+    c=db(); row=c.execute("SELECT created_at FROM gmail_oauth_state WHERE state=?",(state,)).fetchone()
+    c.execute("DELETE FROM gmail_oauth_state WHERE state=?",(state,)); c.commit(); c.close()
+    if not row:
+        return HTMLResponse("<html><meta charset='utf-8'><body dir='rtl'><h3>جلسة الربط غير صالحة أو مستخدمة</h3><a href='/'>العودة للتطبيق</a></body></html>",status_code=400)
+    try:
+        created=dt.datetime.fromisoformat(row[0])
+        if (dt.datetime.now(dt.timezone.utc)-created).total_seconds()>900:
+            raise RuntimeError("انتهت صلاحية جلسة الربط. أعد المحاولة من التطبيق.")
+        tr=requests.post("https://oauth2.googleapis.com/token",data={
+          "code":code,"client_id":os.getenv("GMAIL_OAUTH_CLIENT_ID","").strip(),
+          "client_secret":os.getenv("GMAIL_OAUTH_CLIENT_SECRET","").strip(),
+          "redirect_uri":_gmail_redirect_uri(),"grant_type":"authorization_code"},
+          headers={"Accept":"application/json"},timeout=(10,25))
+        td=tr.json()
+        if not tr.ok: raise RuntimeError("رفض Google إكمال التفويض. تحقق من إعداد OAuth وRedirect URI ثم أعد الربط.")
+        access=td.get("access_token","")
+        if not access: raise RuntimeError("لم يرجع Google رمز وصول صالحاً.")
+        pr=requests.get("https://gmail.googleapis.com/gmail/v1/users/me/profile",
+          headers={"Authorization":"Bearer "+access},timeout=(10,20))
+        if not pr.ok: raise RuntimeError("تعذر التحقق من حساب Gmail بعد الموافقة.")
+        address=(pr.json().get("emailAddress") or "").strip().lower()
+        if not address or (GMAIL_USER.strip() and address!=GMAIL_USER.strip().lower()):
+            raise RuntimeError("حساب Google الذي وافقت عليه لا يطابق GMAIL_USER المضبوط في Render.")
+        refresh=td.get("refresh_token")
+        if not refresh:
+            olddb=db(); old=olddb.execute("SELECT refresh_token FROM gmail_oauth_tokens WHERE id=1").fetchone(); olddb.close()
+            if old: refresh=_decrypt_gmail_refresh_token(old[0])
+            else: raise RuntimeError("لم يرسل Google Refresh Token. أعد الربط مع الموافقة على الصلاحية.")
+        encrypted=_encrypt_gmail_refresh_token(refresh)
+        saved=db(); saved.execute("INSERT OR REPLACE INTO gmail_oauth_tokens(id,refresh_token,email,updated_at) VALUES(1,?,?,?)",
+          (encrypted,address,dt.datetime.now(dt.timezone.utc).isoformat())); saved.commit(); saved.close()
+        return HTMLResponse("<html><meta charset='utf-8'><body dir='rtl' style='font-family:system-ui;padding:24px'><h2>تم ربط Gmail بنجاح ✅</h2><p>يمكنك العودة إلى Job Agent وإرسال طلبات التقديم.</p><a href='/'>العودة إلى التطبيق</a></body></html>")
+    except requests.RequestException:
+        return HTMLResponse("<html><meta charset='utf-8'><body dir='rtl'><h3>تعذر الاتصال بخدمات Google</h3><p>مشكلة شبكة مؤقتة. ارجع للتطبيق وحاول مرة أخرى.</p><a href='/'>العودة</a></body></html>",status_code=502)
+    except Exception as ex:
+        msg=str(ex).replace("<","&lt;").replace(">","&gt;")
+        return HTMLResponse("<html><meta charset='utf-8'><body dir='rtl'><h3>تعذر ربط Gmail</h3><p>"+msg+"</p><a href='/'>العودة للتطبيق</a></body></html>",status_code=400)
+
+
+@app.post("/api/gmail/disconnect")
+def gmail_disconnect(user=Depends(auth)):
+    c=db(); c.execute("DELETE FROM gmail_oauth_tokens WHERE id=1"); c.commit(); c.close()
+    return {"ok":True}
+
+
+def _gmail_api_access_token() -> str:
+    if not _gmail_oauth_configured(): raise RuntimeError("إعداد ربط Gmail عبر OAuth غير مكتمل في Render.")
+    c=db(); row=c.execute("SELECT refresh_token FROM gmail_oauth_tokens WHERE id=1").fetchone(); c.close()
+    if not row: raise RuntimeError("اربط حساب Gmail أولاً من قسم ربط Gmail في التطبيق.")
+    refresh=_decrypt_gmail_refresh_token(row[0])
+    try:
+        response=requests.post("https://oauth2.googleapis.com/token",data={
+          "client_id":os.getenv("GMAIL_OAUTH_CLIENT_ID","").strip(),
+          "client_secret":os.getenv("GMAIL_OAUTH_CLIENT_SECRET","").strip(),
+          "refresh_token":refresh,"grant_type":"refresh_token"},
+          headers={"Accept":"application/json"},timeout=(10,25))
+        data=response.json()
+        if not response.ok or not data.get("access_token"):
+            if data.get("error")=="invalid_grant": raise RuntimeError("انتهى تفويض Gmail أو أُلغي. أعد ربط الحساب من التطبيق.")
+            raise RuntimeError("تعذر تجديد صلاحية Gmail. تحقق من إعداد OAuth وأعد ربط الحساب عند الحاجة.")
+        return data["access_token"]
+    except requests.RequestException:
+        raise RuntimeError("تعذر الاتصال بخدمات Google لتجديد صلاحية Gmail. حاول لاحقاً.")
+
+
+def _gmail_api_send(message: EmailMessage) -> dict:
+    access=_gmail_api_access_token()
+    raw=base64.urlsafe_b64encode(message.as_bytes()).decode("ascii").rstrip("=")
+    try:
+        response=requests.post("https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+          headers={"Authorization":"Bearer "+access,"Content-Type":"application/json"},
+          json={"raw":raw},timeout=(10,35))
+        if not response.ok:
+            try: detail=response.json().get("error",{}).get("message","")
+            except Exception: detail=""
+            if response.status_code==401: raise RuntimeError("رفض Gmail صلاحية الإرسال. أعد ربط الحساب.")
+            if response.status_code==403: raise RuntimeError("Gmail رفض الإرسال. تأكد من تفعيل Gmail API ومنح صلاحية gmail.send في Google Cloud.")
+            raise RuntimeError("فشل Gmail API (HTTP "+str(response.status_code)+")"+(": "+detail[:240] if detail else ""))
+        return response.json()
+    except requests.Timeout:
+        raise RuntimeError("انتهت مهلة Gmail API؛ لم تصلنا نتيجة مؤكدة. تحقق من حالة التقديم قبل إعادة الإرسال.")
+    except requests.ConnectionError:
+        raise RuntimeError("تعذر الاتصال بـ Gmail API عبر HTTPS؛ لم تصلنا نتيجة مؤكدة. تحقق من حالة التقديم قبل إعادة الإرسال.")
+    except requests.RequestException:
+        raise RuntimeError("حدث خطأ اتصال أثناء إرسال البريد عبر Gmail API.")
 
 
 def ai(prompt: str) -> str:
@@ -829,12 +971,13 @@ def dispatch_job_application(
         )
 
     try:
-        with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ssl.create_default_context()) as server:
-            server.login(GMAIL_USER, GMAIL_APP_PASSWORD)
-            server.send_message(msg)
+        if not GMAIL_USER: raise RuntimeError("GMAIL_USER غير مضبوط في Render.")
+        if not _gmail_oauth_configured(): raise RuntimeError("إعداد Gmail OAuth غير مكتمل. أكمل ربط Gmail أولاً.")
+        gmail_result=_gmail_api_send(msg)
     except Exception as ex:
         c.close()
-        raise RuntimeError(f"فشل إرسال البريد: {ex}")
+        if isinstance(ex,RuntimeError): raise
+        raise RuntimeError("فشل إرسال البريد عبر Gmail API: "+str(ex))
 
     now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
     if job_id is not None:
@@ -851,7 +994,7 @@ def dispatch_job_application(
         )
     c.commit()
     c.close()
-    return {"ok": True, "sent_at": now_iso, "to": to_email, "subject": msg["Subject"], "attachments": [x[1] for x in attachments]}
+    return {"ok": True, "sent_at": now_iso, "to": to_email, "subject": msg["Subject"], "attachments": [x[1] for x in attachments], "gmail_message_id": gmail_result.get("id", "")}
 
 
 def build_auto_cover_letter(job: dict, profile: dict) -> tuple[str, str]:
@@ -984,7 +1127,7 @@ def run_auto_search():
     c.commit()
     c.close()
 
-    if new_jobs and profile.get("email") and GMAIL_USER and GMAIL_APP_PASSWORD:
+    if new_jobs and profile.get("email") and GMAIL_USER and _gmail_oauth_configured():
         try:
             msg = EmailMessage()
             msg["From"] = GMAIL_USER
@@ -998,9 +1141,7 @@ def run_auto_search():
                     f"الحالة: {state} | البريد: {j.get('contact_email') or 'لم يظهر بريد في الإعلان'}\n{j['url']}"
                 )
             msg.set_content("\n\n".join(lines))
-            with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ssl.create_default_context()) as server:
-                server.login(GMAIL_USER, GMAIL_APP_PASSWORD)
-                server.send_message(msg)
+            _gmail_api_send(msg)
         except Exception:
             pass
     return {"count": total, "applied_count": 0, "last_run": now, "warnings": errors}

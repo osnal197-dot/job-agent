@@ -157,8 +157,8 @@
           </select>
         </div>
         <div>
-          <label>الحد الأدنى للتطابق للإرسال التلقائي (%)</label>
-          <input type="number" id="minMatchScore" min="50" max="100" value="80">
+          <label>البحث التلقائي</label>
+          <div class="notice">يُحفظ كل إعلان جديد للمراجعة؛ لا يتم إرسال طلبات دون تأكيدك.</div>
         </div>
       </div>
 
@@ -167,10 +167,6 @@
         <span>تفعيل البحث التلقائي الدوري</span>
       </label>
 
-      <label class="checkbox-line">
-        <input type="checkbox" id="autoApplyEnabled">
-        <span><strong>تجهيز طلبات التقديم تلقائياً</strong> — لن يُرسل أي بريد دون مراجعتك وموافقتك على كل طلب</span>
-      </label>
 
       <div class="row" style="margin-top:12px;">
         <button onclick="saveAutoSettings()">💾 حفظ إعدادات الأتمتة</button>
@@ -397,9 +393,7 @@ async function loadAutoStatus() {
   document.getElementById("autoQuery").value = s.query || "Quality Inspector, Quality & Food Safety Controller, Safety Officer, Quality Control";
   document.getElementById("autoCities").value = s.cities || "ينبع,الجبيل,جدة";
   document.getElementById("autoInterval").value = String(s.interval_hours || 6);
-  document.getElementById("minMatchScore").value = String(s.min_match_score || 80);
   document.getElementById("autoEnabled").checked = Boolean(s.enabled);
-  document.getElementById("autoApplyEnabled").checked = Boolean(s.auto_apply_enabled);
   document.getElementById("autoStatusBox").textContent =
     `الحالة: ${s.last_status || "لم يبدأ"} | آخر تشغيل: ${s.last_run ? new Date(s.last_run).toLocaleString("ar-SA") : "لا يوجد"}`;
 }
@@ -414,8 +408,8 @@ async function saveAutoSettings() {
       query: document.getElementById("autoQuery").value,
       cities,
       interval_hours: Number(document.getElementById("autoInterval").value),
-      auto_apply_enabled: document.getElementById("autoApplyEnabled").checked,
-      min_match_score: Number(document.getElementById("minMatchScore").value)
+      auto_apply_enabled: false,
+      min_match_score: 80
     })
   });
   showToast("تم حفظ إعدادات البحث والتقديم التلقائي");
@@ -426,7 +420,8 @@ async function runAutoNow() {
   showToast("جارٍ البحث وتقييم التطابق وإرسال الطلبات المؤهلة...");
   try {
     const res = await api("/api/auto/run", { method: "POST" });
-    showToast(`اكتمل الفحص: ${res.count || 0} وظيفة جديدة محفوظة للمراجعة. لا يتم إرسال طلبات تلقائياً.`);
+    const warningText = res.warnings && res.warnings.length ? ` مع تعذر ${res.warnings.length} فحص/مصدر.` : "";
+    showToast(`اكتمل الفحص: ${res.count || 0} وظيفة جديدة محفوظة للمراجعة.${warningText} لا يتم إرسال طلبات تلقائياً.`);
     await Promise.all([loadAutoStatus(), loadJobs()]);
   } catch (e) {
     showToast(e.message);
@@ -608,7 +603,7 @@ function safeUrl(value) {
 }
 
 async function refreshAll() {
-  await Promise.all([loadProfile(), loadResumes(), loadAutoStatus(), loadJobs()]);
+  await Promise.all([loadProfile(), loadAutoStatus(), loadJobs()]);
 }
 
 refreshAll();

@@ -1,92 +1,617 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Job Agent | مساعد الوظائف</title>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Job Agent | مساعد الوظائف الذكي</title>
 <style>
-:root{color-scheme:dark;--bg:#0b1118;--panel:#141e29;--line:#2b3b4c;--accent:#65e0bd;--muted:#9aabba;--text:#eef5f8}
-*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 12% 0%,#183044 0,transparent 38%),linear-gradient(145deg,#0b1118,#101a25 55%,#0c141d);color:var(--text);font-family:system-ui,Tahoma,Arial;min-height:100vh}
-header{padding:24px clamp(16px,5vw,60px);border-bottom:1px solid #263747;display:flex;justify-content:space-between;align-items:center;gap:12px;background:#0d1722e8;position:sticky;top:0;z-index:10}
-h1{font-size:1.55rem;margin:0;color:var(--accent)}header span{color:var(--muted)}main{max-width:1120px;margin:auto;padding:24px 16px 60px;display:grid;gap:14px}
-.card{background:linear-gradient(145deg,#182635f2,#121d28f5);border:1px solid var(--line);border-radius:18px;padding:0;overflow:hidden;box-shadow:0 12px 34px #0002}
-.card>summary{cursor:pointer;list-style:none;padding:18px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px}.card>summary::-webkit-details-marker{display:none}.card>summary:after{content:"＋";color:var(--accent);font-size:1.2rem}.card[open]>summary:after{content:"−"}.card>summary h2{margin:0;font-size:1.05rem}.card[open]>summary{border-bottom:1px solid #293a49}
-.card>summary~*{margin-left:20px;margin-right:20px}.card>summary~*:last-child{margin-bottom:20px}
-input,textarea,select{width:100%;background:#0c151e;color:white;border:1px solid #34495a;border-radius:11px;padding:12px;margin:5px 0;font:inherit;min-width:0}input:focus,textarea:focus,select:focus{outline:2px solid #65e0bd55;border-color:var(--accent)}textarea{min-height:110px}
-button{background:var(--accent);color:#09221b;border:0;border-radius:11px;padding:11px 16px;font-weight:750;cursor:pointer;margin:5px 3px}button.secondary{background:#2b4052;color:#eaf3f7}.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
-.job{padding:15px;border:1px solid #34495a;border-radius:14px;margin:10px 0;background:#0f1a25}.job h3{margin:0 0 7px}.job small,.note{color:var(--muted)}.score{color:var(--accent);font-weight:bold}.job a{color:var(--accent)}.status{color:#ffd17d}.note{font-size:.9rem;line-height:1.7}
-.resume-card{padding:13px;border:1px solid #34495a;border-radius:12px;margin:8px 0;background:#0d1822}.resume-card strong{display:block;overflow-wrap:anywhere}.file-input{display:none}.empty{padding:15px;border:1px dashed #3b5265;border-radius:12px;color:var(--muted);text-align:center}
-@media(max-width:600px){header{padding:16px}main{padding:14px 10px 40px}.card>summary{padding:16px}.card>summary~*{margin-left:14px;margin-right:14px}.card>summary~*:last-child{margin-bottom:14px}}
-</style></head>
-<body><header><div><h1>Job Agent</h1><span>مساعدك الذكي للبحث عن الوظائف</span></div><span>Gemini · Turso</span></header>
-<main>
-<details class="card" open><summary><h2>🔎 البحث عن وظائف</h2></summary><div class="row"><input id="query" placeholder="المسمى الوظيفي / المجال"><input id="location" placeholder="المدينة أو الدولة"><input id="num" type="number" min="1" max="20" value="10"></div><button onclick="search()">ابدأ البحث والتقييم</button><button class="secondary" onclick="loadJobs()">تحديث النتائج</button><div id="searchmsg" class="note"></div></details>
-<details class="card" open><summary><h2>⏱️ البحث التلقائي والتنبيهات</h2></summary>
-<div class="row"><input id="autoquery" placeholder="المسمى الوظيفي الذي تريد متابعته"><select id="autohours"><option value="6">كل 6 ساعات</option><option value="12">كل 12 ساعة</option><option value="24">كل 24 ساعة</option></select></div>
-<p class="note">المدن المستهدفة: ينبع، الجبيل، جدة. تنبيه: الجدولة تعمل داخل الخدمة؛ وقد تتوقف مؤقتاً عندما تدخل خدمة Render المجانية في وضع السكون.</p>
-<label><input id="autoenabled" type="checkbox" style="width:auto"> تفعيل البحث التلقائي</label><br>
-<button onclick="saveAuto()">حفظ إعدادات البحث التلقائي</button><button class="secondary" onclick="enableBrowserAlerts()">تفعيل تنبيهات المتصفح</button><button class="secondary" onclick="runAutoNow()">فحص الآن</button><div id="automsg" class="note">جارٍ تحميل الحالة...</div></details>
-<details class="card" open><summary><h2>🌐 البحث في منصات الوظائف</h2></summary>
-<div class="row"><select id="platform"><option>LinkedIn</option><option>Bayt</option><option>Indeed</option><option>GulfTalent</option><option>Naukrigulf</option><option>Jadarat</option></select><input id="platformquery" placeholder="المسمى الوظيفي"><input id="platformcity" placeholder="المدينة (اختياري)"></div>
-<button onclick="platformSearch()">ابحث في المنصة المحددة</button><div id="platformmsg" class="note"></div>
-<p class="note">نتائج الصفحات العامة المفهرسة فقط؛ لا يتم تجاوز تسجيل الدخول أو قيود المنصات. تحقق من الإعلان قبل التقديم.</p></details>
-<details class="card" open><summary><h2>🏢 اكتشاف الشركات في ينبع والجبيل وجدة</h2></summary>
-<p class="note">يشمل البحث الصناعة والمختبرات والصيانة والمقاولات واللوجستيات والصحة والتقنية.</p>
-<button onclick="discoverCompanies()">اكتشاف الشركات الآن</button><button class="secondary" onclick="loadCompanies()">تحديث القائمة</button>
-<div id="companymsg" class="note"></div><div id="companies"></div></details>
+  :root {
+    --bg: #0b1120;
+    --card: #111827;
+    --card-2: #1f2937;
+    --border: #374151;
+    --text: #f3f4f6;
+    --muted: #9ca3af;
+    --primary: #3b82f6;
+    --primary-hover: #2563eb;
+    --success: #10b981;
+    --warn: #f59e0b;
+    --danger: #ef4444;
+  }
+  * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+  body { margin: 0; background: var(--bg); color: var(--text); line-height: 1.6; }
+  header {
+    background: linear-gradient(135deg, #0f172a, #1e293b);
+    border-bottom: 1px solid var(--border);
+    padding: 16px 20px;
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
+  }
+  header h1 { margin: 0; font-size: 1.35rem; }
+  .badge {
+    display: inline-block; padding: 3px 10px; border-radius: 999px;
+    font-size: 0.78rem; font-weight: 600; background: #1e3a8a; color: #93c5fd;
+  }
+  .badge.green { background: #064e3b; color: #6ee7b7; }
+  .badge.amber { background: #78350f; color: #fcd34d; }
+  .badge.red { background: #7f1d1d; color: #fca5a5; }
+  .container { max-width: 1120px; margin: 0 auto; padding: 20px 16px 60px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 16px; margin-bottom: 18px; }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+    padding: 18px; margin-bottom: 18px; box-shadow: 0 4px 20px rgba(0,0,0,0.25);
+  }
+  .card h2 { margin: 0 0 12px; font-size: 1.1rem; color: #e5e7eb; display: flex; align-items: center; gap: 8px; }
+  label { display: block; font-size: 0.86rem; color: var(--muted); margin: 10px 0 5px; }
+  input[type="text"], input[type="email"], input[type="number"], input[type="password"], select, textarea {
+    width: 100%; padding: 10px 12px; border-radius: 9px; border: 1px solid var(--border);
+    background: var(--card-2); color: var(--text); font-size: 0.94rem;
+  }
+  textarea { min-height: 110px; resize: vertical; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .row > * { flex: 1; min-width: 140px; }
+  button {
+    background: var(--primary); color: #fff; border: none; border-radius: 9px;
+    padding: 10px 15px; font-size: 0.92rem; font-weight: 600; cursor: pointer; transition: 0.15s;
+  }
+  button:hover { background: var(--primary-hover); }
+  button.secondary { background: #374151; }
+  button.secondary:hover { background: #4b5563; }
+  button.success { background: var(--success); color: #052e16; }
+  button.danger { background: var(--danger); }
+  button.sm { padding: 6px 10px; font-size: 0.82rem; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+  .chip {
+    background: var(--card-2); border: 1px solid var(--border); padding: 6px 12px;
+    border-radius: 999px; font-size: 0.85rem; cursor: pointer; user-select: none;
+  }
+  .file-item {
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    background: var(--card-2); border: 1px solid var(--border); padding: 10px 12px;
+    border-radius: 10px; margin-top: 8px;
+  }
+  .job-card {
+    background: var(--card-2); border: 1px solid var(--border); border-radius: 12px;
+    padding: 14px; margin-bottom: 12px;
+  }
+  .job-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+  .job-title { font-weight: 700; font-size: 1.02rem; color: #fff; }
+  .job-meta { font-size: 0.85rem; color: var(--muted); margin-top: 4px; }
+  .job-reason { font-size: 0.84rem; color: #93c5fd; margin-top: 6px; }
+  .job-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .notice { font-size: 0.83rem; color: var(--muted); margin-top: 8px; }
+  .toast {
+    position: fixed; bottom: 18px; left: 18px; background: #1e293b; color: #fff;
+    border: 1px solid #475569; padding: 12px 16px; border-radius: 10px; z-index: 999;
+    max-width: 90vw; display: none; box-shadow: 0 10px 30px rgba(0,0,0,0.45);
+  }
+  .checkbox-line { display: flex; align-items: center; gap: 8px; margin-top: 10px; cursor: pointer; font-size: 0.92rem; }
+  .checkbox-line input { width: auto; }
+  a { color: #60a5fa; text-decoration: none; }
+</style>
+</head>
+<body>
 
-<details class="card" open><summary><h2>👤 ملف المرشح والسيرة الذاتية</h2></summary><div class="row"><input id="name" placeholder="الاسم"><input id="email" placeholder="البريد الإلكتروني"></div><div class="row"><input id="resumeFile" type="file" accept=".pdf,.docx,.txt"><button class="secondary" onclick="uploadResume()">رفع السيرة الذاتية</button></div><div id="resumeStatus" class="note">PDF أو DOCX أو TXT — الحد الأقصى 8 ميجابايت. يستخرج النظام النص ويحفظه في ملفك.</div><textarea id="prefs" placeholder="تفضيلات الوظائف، الخبرات، المهارات، الراتب المتوقع..."></textarea><div id="resumeList"></div><div class="note">يمكنك حفظ حتى 5 ملفات. اختر ملفاً أساسياً للتقييم والإرسال.</div><button onclick="saveProfile()">حفظ بيانات التواصل والتفضيلات</button><span id="profilemsg" class="note"></span></details>
-<details class="card" open><summary><h2>📌 الوظائف المحفوظة</h2></summary><div id="jobs">سجّل الدخول ثم اضغط تحديث النتائج.</div></details>
-<details class="card" open><summary><h2>✉️ إعداد البريد وإرساله</h2></summary><input id="to" placeholder="البريد المستلم"><input id="subject" placeholder="عنوان البريد / اسم الوظيفة"><textarea id="body" placeholder="ملاحظات لرسالة التقديم أو نص الرسالة"></textarea><button onclick="draft()">إنشاء مسودة بالذكاء الاصطناعي</button><select id="resumeAttach"></select><button class="secondary" onclick="send()">إرسال البريد مع السيرة المحددة</button><div id="emailmsg" class="note"></div></details>
-</main>
+<header>
+  <div>
+    <h1>Job Agent | مساعد الوظائف الذكي</h1>
+    <span class="badge">Gemini · Turso · Gmail Auto-Apply</span>
+  </div>
+  <div class="row" style="flex:0 0 auto;">
+    <button class="secondary sm" onclick="checkReplies()">📬 فحص ردود الشركات</button>
+    <button class="sm" onclick="refreshAll()">🔄 تحديث الكل</button>
+  </div>
+</header>
+
+<div class="container">
+
+  <div class="grid">
+    <!-- ملف المرشح والسيرة الذاتية وشهادات الخبرة -->
+    <div class="card">
+      <h2>👤 ملف المرشح، السيرة الذاتية وشهادات الخبرة</h2>
+      <div class="row">
+        <div>
+          <label>الاسم الكامل</label>
+          <input type="text" id="profName" value="Islam Faisal Alfadeel">
+        </div>
+        <div>
+          <label>بريدك الإلكتروني لاستقبال التنبيهات</label>
+          <input type="email" id="profEmail" placeholder="name@gmail.com">
+        </div>
+      </div>
+      <label>التفضيلات والمسميات المستهدفة</label>
+      <textarea id="profPrefs" placeholder="مثال: Quality & Food Safety Controller, QUALITY, Quality Inspector, Safety Officer في ينبع أو الجبيل أو جدة"></textarea>
+      <button style="margin-top:10px;" onclick="saveProfile()">💾 حفظ البيانات الشخصية</button>
+
+      <hr style="border-color:var(--border); margin:16px 0;">
+
+      <label>رفع ملف جديد (PDF / DOCX / TXT — حتى 8MB)</label>
+      <div class="row">
+        <select id="docType">
+          <option value="cv">📄 سيرة ذاتية (CV)</option>
+          <option value="certificate">🏅 شهادة خبرة / دورة تدريبية</option>
+        </select>
+        <input type="file" id="resumeFile" accept=".pdf,.docx,.txt">
+      </div>
+      <button class="success" style="margin-top:10px;" onclick="uploadDoc()">⬆️ رفع وحفظ الملف</button>
+      <div class="notice">يُرفق النظام السيرة الذاتية الأساسية + جميع شهادات الخبرة تلقائياً عند التقديم.</div>
+
+      <div id="resumesList" style="margin-top:12px;"></div>
+    </div>
+
+    <!-- البحث التلقائي والتقديم الذكي -->
+    <div class="card">
+      <h2>🤖 البحث التلقائي والتقديم الذكي عبر Gmail</h2>
+      <label>المسميات الوظيفية للبحث التلقائي</label>
+      <input type="text" id="autoQuery" value="Quality Inspector, Quality & Food Safety Controller, Safety Officer, Quality Control">
+
+      <label>المدن المستهدفة (حتى 3 مدن)</label>
+      <input type="text" id="autoCities" value="ينبع,الجبيل,جدة">
+
+      <div class="row">
+        <div>
+          <label>تكرار الفحص</label>
+          <select id="autoInterval">
+            <option value="6">كل 6 ساعات</option>
+            <option value="12">كل 12 ساعة</option>
+            <option value="24">كل 24 ساعة</option>
+          </select>
+        </div>
+        <div>
+          <label>الحد الأدنى للتطابق للإرسال التلقائي (%)</label>
+          <input type="number" id="minMatchScore" min="50" max="100" value="80">
+        </div>
+      </div>
+
+      <label class="checkbox-line">
+        <input type="checkbox" id="autoEnabled">
+        <span>تفعيل البحث التلقائي الدوري</span>
+      </label>
+
+      <label class="checkbox-line">
+        <input type="checkbox" id="autoApplyEnabled">
+        <span><strong>تجهيز طلبات التقديم تلقائياً</strong> — لن يُرسل أي بريد دون مراجعتك وموافقتك على كل طلب</span>
+      </label>
+
+      <div class="row" style="margin-top:12px;">
+        <button onclick="saveAutoSettings()">💾 حفظ إعدادات الأتمتة</button>
+        <button class="secondary" onclick="runAutoNow()">⚡ فحص وتقديم الآن</button>
+      </div>
+      <div id="autoStatusBox" class="notice" style="margin-top:10px;">جارٍ تحميل الحالة...</div>
+    </div>
+  </div>
+
+  <!-- البحث اليدوي -->
+  <div class="card">
+    <h2>🔎 البحث الفوري عن وظائف</h2>
+    <div class="row">
+      <input type="text" id="searchQuery" placeholder="مثال: Quality Inspector أو Safety Officer">
+      <input type="text" id="searchCity" placeholder="المدينة (مثال: ينبع)">
+      <button onclick="searchJobs()">بحث في Google Jobs</button>
+    </div>
+    <div class="chips" style="margin-top:12px;">
+      <span class="chip" onclick="searchPlatform('LinkedIn')">LinkedIn</span>
+      <span class="chip" onclick="searchPlatform('Bayt')">Bayt</span>
+      <span class="chip" onclick="searchPlatform('Indeed')">Indeed</span>
+      <span class="chip" onclick="searchPlatform('GulfTalent')">GulfTalent</span>
+      <span class="chip" onclick="searchPlatform('Naukrigulf')">Naukrigulf</span>
+      <span class="chip" onclick="searchPlatform('Jadarat')">Jadarat</span>
+    </div>
+  </div>
+
+  <!-- إعداد البريد وإرساله يدوياً -->
+  <div class="card" id="emailComposerCard">
+    <h2>✉️ إعداد بريد التقديم وإرساله مع السيرة وشهادات الخبرة</h2>
+    <input type="hidden" id="emailJobId">
+    <div class="row">
+      <div>
+        <label>البريد الإلكتروني للشركة</label>
+        <input type="email" id="emailTo" placeholder="hr@company.com">
+      </div>
+      <div>
+        <label>عنوان الرسالة (حسب الوظيفة)</label>
+        <select id="emailSubjectSelect" onchange="document.getElementById('emailSubject').value = this.value">
+          <option value="Quality & Food Safety Controller">Quality &amp; Food Safety Controller</option>
+          <option value="QUALITY" selected>QUALITY</option>
+          <option value="Quality Inspector">Quality Inspector</option>
+          <option value="Safety Officer">Safety Officer</option>
+        </select>
+        <input type="text" id="emailSubject" value="QUALITY" style="margin-top:6px;">
+      </div>
+    </div>
+    <label>نص رسالة التقديم الثابت</label>
+    <textarea id="emailBody" dir="ltr" style="text-align:left; min-height:210px;">Dear Recruitment,
+I hope this email finds you well
+This is Islam Faisal Alfadeel
+
+
+I am interested in applying for this job at your great organization.
+I believe that I can make a significant contribution to your organization.
+Documents needed are attached, providing further information on how my career background meets your requirements.
+I look forward to hearing from you
+
+Kind regards</textarea>
+    <label class="checkbox-line">
+      <input type="checkbox" id="includeCertificates" checked>
+      <span>إرفاق جميع شهادات الخبرة المحفوظة تلقائياً مع السيرة الذاتية الأساسية</span>
+    </label>
+    <div class="row" style="margin-top:12px;">
+      <button class="secondary" onclick="resetFixedBody()">🔄 استعادة النص الثابت</button>
+      <button class="success" onclick="sendManualEmail()">📤 إرسال البريد الآن عبر Gmail</button>
+    </div>
+  </div>
+
+  <!-- ردود الشركات -->
+  <div class="card" id="repliesCard" style="display:none;">
+    <h2>📬 ردود الشركات الواردة في Gmail</h2>
+    <div id="repliesList"></div>
+  </div>
+
+  <!-- الوظائف المحفوظة -->
+  <div class="card">
+    <div class="row" style="justify-content:space-between; margin-bottom:10px;">
+      <h2 style="margin:0;">📌 الوظائف المحفوظة والمقيّمة</h2>
+      <select id="statusFilter" style="max-width:220px;" onchange="renderJobs()">
+        <option value="all">جميع الحالات</option>
+        <option value="new">جديدة (بانتظار التقديم)</option>
+        <option value="applied">تم التقديم ✅</option>
+        <option value="replied">تم الرد من الشركة 📬</option>
+        <option value="ignored">مستبعدة</option>
+      </select>
+    </div>
+    <div id="jobsList">جارٍ تحميل الوظائف...</div>
+  </div>
+
+</div>
+
+<div class="toast" id="toast"></div>
+
 <script>
-async function api(path,opts={}){let r=await fetch(path,{...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});if(r.status===401){alert('سيطلب المتصفح اسم المستخدم وكلمة المرور');location.reload()}let d=await r.json().catch(()=>({detail:'خطأ'}));if(!r.ok)throw Error(d.detail||'حدث خطأ');return d}
-async function search(){let m=document.getElementById('searchmsg');m.textContent='جاري البحث...';try{let d=await api('/api/search',{method:'POST',body:JSON.stringify({query:document.getElementById('query').value,location:document.getElementById('location').value,num:Number(document.getElementById('num').value)})});m.textContent=d.count?('تم حفظ '+d.count+' نتيجة. '+(d.message||'')):(d.message||'لم تظهر نتائج لهذا البحث.');loadJobs()}catch(e){m.textContent=e.message}}
-async function loadJobs(){try{let a=await api('/api/jobs');window.jobCache=Object.fromEntries(a.map(j=>[j.id,j]));document.getElementById('jobs').innerHTML=a.map(j=>'<div class="job"><h3>'+esc(j.title)+' — '+esc(j.company)+'</h3><small>'+esc(j.location)+' · '+esc(j.source||'Google Jobs')+' · <span class="score">التوافق '+j.score+'%</span> · <span class="status">'+esc(j.status)+'</span></small><p>'+esc((j.description||'').slice(0,420))+'</p>'+(j.contact_email?'<p class="note">بريد توظيف محتمل: <b>'+esc(j.contact_email)+'</b></p>':'')+(j.url?'<a target="_blank" rel="noopener" href="'+esc(j.url)+'">فتح إعلان الوظيفة</a>':'')+'<div><button onclick="tailor('+j.id+')">تخصيص السيرة</button>'+(j.contact_email?'<button class="secondary" onclick="prepareApplication('+j.id+')">جهّز بريد التقديم</button>':'')+'<button class="secondary" onclick="status('+j.id+')">تغيير الحالة</button></div></div>').join('')||'لا توجد وظائف محفوظة'}catch(e){document.getElementById('jobs').textContent=e.message}}
-function prepareApplication(id){const j=window.jobCache[id];if(!j)return;document.getElementById('to').value=j.contact_email||'';document.getElementById('subject').value='التقديم على وظيفة '+j.title;document.getElementById('body').value='السلام عليكم،\n\nأرفق لكم سيرتي الذاتية للتقدم على وظيفة '+j.title+'. أتطلع لفرصة مناقشة مدى ملاءمة خبراتي لمتطلبات الوظيفة.\n\nمع خالص التحية';document.getElementById('emailmsg').textContent='راجع البريد والملف المرفق ثم اضغط إرسال. لن يتم الإرسال تلقائياً.';document.querySelectorAll('details.card').at(-1).open=true;}
-async function saveProfile(){try{await api('/api/profile',{method:'PUT',body:JSON.stringify({name:document.getElementById('name').value,email:document.getElementById('email').value,preferences:document.getElementById('prefs').value})});document.getElementById('profilemsg').textContent='تم الحفظ'}catch(e){profilemsg.textContent=e.message}}
-async function tailor(id){try{let d=await api('/api/jobs/'+id+'/tailor',{method:'POST'});showResult(d.result)}catch(e){alert(e.message)}}
-async function status(id){let s=prompt('الحالة: new / applied / interview / rejected / saved','applied');if(!s)return;try{await api('/api/jobs/'+id,{method:'PATCH',body:JSON.stringify({status:s,notes:''})});loadJobs()}catch(e){alert(e.message)}}
-async function draft(){try{let d=await api('/api/email/draft',{method:'POST',body:JSON.stringify({to:document.getElementById('to').value,subject:document.getElementById('subject').value,body:document.getElementById('body').value})});document.getElementById('body').value=d.body;document.getElementById('emailmsg').textContent='تم إعداد المسودة'}catch(e){emailmsg.textContent=e.message}}
-async function send(){try{if(!confirm('تأكيد إرسال البريد إلى '+to.value+' وإرفاق السيرة المحددة؟'))return;await api('/api/email/send',{method:'POST',body:JSON.stringify({to:to.value,subject:subject.value,body:body.value,resume_id:Number(document.getElementById('resumeAttach').value)||null})});emailmsg.textContent='تم إرسال البريد والسيرة بنجاح'}catch(e){emailmsg.textContent=e.message}}
-function showResult(t){let w=window.open('','_blank');w.document.write('<meta charset="utf-8"><title>السيرة المخصصة</title><pre style="white-space:pre-wrap;font:16px system-ui;direction:rtl;padding:20px">'+esc(t)+'</pre>')}
-function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+let allJobs = [];
 
-async function loadAuto(){try{let d=await api('/api/auto/status');document.getElementById('autoquery').value=d.query||'';document.getElementById('autohours').value=String(d.interval_hours||6);document.getElementById('autoenabled').checked=!!d.enabled;document.getElementById('automsg').textContent=(d.enabled?'مفعّل':'متوقف')+' · آخر فحص: '+(d.last_run||'لم يبدأ')+' · '+(d.last_status||'');}catch(e){document.getElementById('automsg').textContent=e.message}}
-async function saveAuto(){try{let d=await api('/api/auto/settings',{method:'PUT',body:JSON.stringify({enabled:document.getElementById('autoenabled').checked,query:document.getElementById('autoquery').value,cities:['ينبع','الجبيل','جدة'],interval_hours:Number(document.getElementById('autohours').value)})});document.getElementById('automsg').textContent=d.enabled?'تم تفعيل البحث التلقائي':'تم حفظ الإعدادات والبحث متوقف';}catch(e){document.getElementById('automsg').textContent=e.message}}
-async function enableBrowserAlerts(){if(!('Notification' in window)){alert('المتصفح لا يدعم التنبيهات');return}const p=await Notification.requestPermission();document.getElementById('automsg').textContent=p==='granted'?'تم تفعيل تنبيهات المتصفح':'لم يتم السماح بالتنبيهات'}
-let lastAutoRun='';
-async function pollAutoAlerts(){try{const d=await api('/api/auto/status');if(d.last_run&&d.last_run!==lastAutoRun){if(lastAutoRun&&Number(d.last_count)>0&&'Notification' in window&&Notification.permission==='granted'){new Notification('Job Agent — وظائف جديدة',{body:'تم العثور على '+d.last_count+' وظيفة جديدة. افتح التطبيق لمراجعتها.'})}lastAutoRun=d.last_run}}catch(e){}}
-setInterval(pollAutoAlerts,90000);
-async function runAutoNow(){try{document.getElementById('automsg').textContent='جارٍ تنفيذ الفحص...';let d=await api('/api/auto/run',{method:'POST'});document.getElementById('automsg').textContent='اكتمل الفحص. وظائف جديدة: '+d.count;loadJobs();loadAuto()}catch(e){document.getElementById('automsg').textContent=e.message}}
-async function platformSearch(){try{document.getElementById('platformmsg').textContent='جارٍ البحث في الصفحات العامة...';let d=await api('/api/platform-search',{method:'POST',body:JSON.stringify({platform:document.getElementById('platform').value,query:document.getElementById('platformquery').value,city:document.getElementById('platformcity').value,num:10})});document.getElementById('platformmsg').textContent='نتائج: '+d.count+'. '+d.notice;loadJobs()}catch(e){document.getElementById('platformmsg').textContent=e.message}}
-async function discoverCompanies(){try{document.getElementById('companymsg').textContent='جارٍ البحث في المدن الثلاث...';let d=await api('/api/companies/discover',{method:'POST',body:JSON.stringify({cities:['ينبع','الجبيل','جدة'],sectors:['الصناعة والبتروكيماويات','المختبرات والجودة','الصيانة والمقاولات','اللوجستيات والنقل','الصحة والمستشفيات','التقنية والخدمات'],num:8})});document.getElementById('companymsg').textContent='اكتملت عملية الاكتشاف. النتائج الأولية: '+d.count+'. '+d.notice;renderCompanies(d.companies||[])}catch(e){document.getElementById('companymsg').textContent=e.message}}
-async function loadCompanies(){try{let d=await api('/api/companies');renderCompanies(d)}catch(e){document.getElementById('companies').textContent=e.message}}
-function renderCompanies(a){document.getElementById('companies').innerHTML=a.map(x=>'<div class="job"><h3>'+esc(x.name)+'</h3><small>'+esc(x.city)+' · '+esc(x.sector)+' · '+esc(x.status||'يحتاج تحقق')+'</small><p>'+esc(x.snippet||'')+'</p>'+(x.url?'<a href="'+esc(x.url)+'" target="_blank" rel="noopener">زيارة المصدر</a>':'')+'</div>').join('')||'لا توجد شركات محفوظة بعد'}
+const FIXED_BODY_TEXT = `Dear Recruitment,
+I hope this email finds you well
+This is Islam Faisal Alfadeel
 
-loadJobs();loadAuto();loadCompanies();loadProfile();
 
-async function uploadResume(){
- const input=document.getElementById('resumeFile'),status=document.getElementById('resumeStatus');
- if(!input.files||!input.files[0]){status.textContent='اختر ملف السيرة أولاً';return}
- const form=new FormData();form.append('file',input.files[0]);status.textContent='جارٍ رفع الملف وحفظه بشكل خاص...';
- try{const r=await fetch('/api/profile/upload',{method:'POST',body:form});const d=await r.json().catch(()=>({detail:'تعذر قراءة رد الخادم'}));if(!r.ok)throw new Error(d.detail||'فشل رفع السيرة');
- input.value='';status.textContent='✓ تم رفع السيرة بنجاح: '+d.filename+' — هل تريد رفع ملف آخر؟';await loadProfile();
- }catch(e){status.textContent=e.message}
-}
-async function loadResumes(){
- try{const a=await api('/api/resumes');const box=document.getElementById('resumeList'),sel=document.getElementById('resumeAttach');
- box.innerHTML=a.map(x=>'<div class="resume-card"><strong>'+esc(x.filename)+'</strong><span class="note">'+(x.is_primary?'السيرة الأساسية':'ملف إضافي')+' · '+esc(x.uploaded_at||'')+'</span><div><button class="secondary" onclick="makePrimary('+x.id+')">'+(x.is_primary?'أساسي ✓':'اجعله الأساسي')+'</button><button class="secondary" onclick="deleteResume('+x.id+')">حذف</button></div></div>').join('')||'<div class="empty">لم ترفع أي سيرة بعد</div>';
- sel.innerHTML=a.map(x=>'<option value="'+x.id+'">'+esc(x.filename)+(x.is_primary?' (أساسي)':'')+'</option>').join('')||'<option value="">لا توجد سيرة</option>';
- }catch(e){document.getElementById('resumeList').textContent=e.message}
-}
-async function makePrimary(id){try{await api('/api/resumes/'+id+'/primary',{method:'POST'});await loadProfile()}catch(e){alert(e.message)}}
-async function deleteResume(id){if(!confirm('حذف ملف السيرة هذا نهائياً؟'))return;try{await api('/api/resumes/'+id,{method:'DELETE'});await loadProfile()}catch(e){alert(e.message)}}
+I am interested in applying for this job at your great organization.
+I believe that I can make a significant contribution to your organization.
+Documents needed are attached, providing further information on how my career background meets your requirements.
+I look forward to hearing from you
 
-async function loadProfile(){
- try{const p=await api('/api/profile');document.getElementById('name').value=p.name||'';document.getElementById('email').value=p.email||'';document.getElementById('prefs').value=p.preferences||'';
- document.getElementById('resumeStatus').textContent=p.cv_filename?'✓ تم رفع السيرة: '+p.cv_filename+' — هل تريد رفعها مرة أخرى؟':'ارفع ملفك الأول، ويمكنك إضافة حتى 5 ملفات.';
- await loadResumes();
- }catch(e){document.getElementById('resumeStatus').textContent=e.message}
+Kind regards`;
+
+function detectSubjectByTitle(title) {
+  const t = (title || "").toLowerCase();
+  if (t.includes("food safety") || t.includes("سلامة الغذاء") || t.includes("غذاء") || t.includes("haccp")) {
+    return "Quality & Food Safety Controller";
+  }
+  if (t.includes("inspector") || t.includes("مفتش") || t.includes("فاحص")) {
+    return "Quality Inspector";
+  }
+  if (t.includes("safety") || t.includes("hse") || t.includes("ehs") || t.includes("سلامة")) {
+    return "Safety Officer";
+  }
+  return "QUALITY";
 }
 
-</script></body></html>
+function resetFixedBody() {
+  document.getElementById("emailBody").value = FIXED_BODY_TEXT;
+  showToast("تمت استعادة نص الرسالة الثابت");
+}
+
+function showToast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.style.display = "block";
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => { t.style.display = "none"; }, 4500);
+}
+
+async function api(url, opts = {}) {
+  const res = await fetch(url, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "حدث خطأ في الطلب");
+  return data;
+}
+
+async function loadProfile() {
+  const p = await api("/api/profile");
+  document.getElementById("profName").value = p.name || "Islam Faisal Alfadeel";
+  document.getElementById("profEmail").value = p.email || "";
+  document.getElementById("profPrefs").value = p.preferences || "";
+}
+
+async function saveProfile() {
+  await api("/api/profile", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: document.getElementById("profName").value,
+      email: document.getElementById("profEmail").value,
+      preferences: document.getElementById("profPrefs").value
+    })
+  });
+  showToast("تم حفظ بيانات المرشح بنجاح");
+}
+
+async function loadResumes() {
+  const list = await api("/api/resumes");
+  const box = document.getElementById("resumesList");
+  if (!list.length) {
+    box.innerHTML = '<div class="notice">لا توجد ملفات مرفوعة بعد. ارفع سيرتك الذاتية وشهادات الخبرة.</div>';
+    return;
+  }
+  box.innerHTML = list.map(r => {
+    const isCert = r.doc_type === "certificate";
+    const badge = isCert
+      ? '<span class="badge amber">🏅 شهادة خبرة</span>'
+      : (r.is_primary ? '<span class="badge green">📄 سيرة ذاتية أساسية</span>' : '<span class="badge">📄 سيرة ذاتية</span>');
+    const primaryBtn = (!isCert && !r.is_primary)
+      ? `<button class="secondary sm" onclick="setPrimary(${r.id})">تعيين كأساسية</button>`
+      : "";
+    return `
+      <div class="file-item">
+        <div>
+          <div><strong>${escapeHtml(r.filename)}</strong> ${badge}</div>
+          <div class="notice">${new Date(r.uploaded_at).toLocaleString("ar-SA")}</div>
+        </div>
+        <div class="row" style="flex:0 0 auto;">
+          ${primaryBtn}
+          <button class="danger sm" onclick="deleteDoc(${r.id})">حذف</button>
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+async function uploadDoc() {
+  const fileInput = document.getElementById("resumeFile");
+  if (!fileInput.files.length) return showToast("اختر ملفاً أولاً");
+  const fd = new FormData();
+  fd.append("file", fileInput.files[0]);
+  fd.append("doc_type", document.getElementById("docType").value);
+  try {
+    const res = await api("/api/profile/upload", { method: "POST", body: fd });
+    fileInput.value = "";
+    showToast(res.message || "تم رفع الملف");
+    await loadResumes();
+  } catch (e) {
+    showToast(e.message);
+  }
+}
+
+async function setPrimary(id) {
+  await api(`/api/resumes/${id}/primary`, { method: "POST" });
+  showToast("تم تحديث السيرة الذاتية الأساسية");
+  await loadResumes();
+}
+
+async function deleteDoc(id) {
+  await api(`/api/resumes/${id}`, { method: "DELETE" });
+  showToast("تم حذف الملف");
+  await loadResumes();
+}
+
+async function loadAutoStatus() {
+  const s = await api("/api/auto/status");
+  document.getElementById("autoQuery").value = s.query || "Quality Inspector, Quality & Food Safety Controller, Safety Officer, Quality Control";
+  document.getElementById("autoCities").value = s.cities || "ينبع,الجبيل,جدة";
+  document.getElementById("autoInterval").value = String(s.interval_hours || 6);
+  document.getElementById("minMatchScore").value = String(s.min_match_score || 80);
+  document.getElementById("autoEnabled").checked = Boolean(s.enabled);
+  document.getElementById("autoApplyEnabled").checked = Boolean(s.auto_apply_enabled);
+  document.getElementById("autoStatusBox").textContent =
+    `الحالة: ${s.last_status || "لم يبدأ"} | آخر تشغيل: ${s.last_run ? new Date(s.last_run).toLocaleString("ar-SA") : "لا يوجد"}`;
+}
+
+async function saveAutoSettings() {
+  const cities = document.getElementById("autoCities").value.split(",").map(x => x.trim()).filter(Boolean);
+  await api("/api/auto/settings", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      enabled: document.getElementById("autoEnabled").checked,
+      query: document.getElementById("autoQuery").value,
+      cities,
+      interval_hours: Number(document.getElementById("autoInterval").value),
+      auto_apply_enabled: document.getElementById("autoApplyEnabled").checked,
+      min_match_score: Number(document.getElementById("minMatchScore").value)
+    })
+  });
+  showToast("تم حفظ إعدادات البحث والتقديم التلقائي");
+  await loadAutoStatus();
+}
+
+async function runAutoNow() {
+  showToast("جارٍ البحث وتقييم التطابق وإرسال الطلبات المؤهلة...");
+  try {
+    const res = await api("/api/auto/run", { method: "POST" });
+    showToast(`اكتمل الفحص: ${res.count || 0} وظيفة جديدة محفوظة للمراجعة. لا يتم إرسال طلبات تلقائياً.`);
+    await Promise.all([loadAutoStatus(), loadJobs()]);
+  } catch (e) {
+    showToast(e.message);
+  }
+}
+
+async function searchJobs() {
+  const query = document.getElementById("searchQuery").value.trim();
+  const location = document.getElementById("searchCity").value.trim();
+  if (!query) return showToast("اكتب المسمى الوظيفي أولاً");
+  showToast("جارٍ البحث وتقييم التطابق مع سيرتك وشهاداتك...");
+  try {
+    const res = await api("/api/search", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query, location, num: 10 })
+    });
+    showToast(`تم جلب وتقييم ${res.count} وظيفة`);
+    await loadJobs();
+  } catch (e) {
+    showToast(e.message);
+  }
+}
+
+async function searchPlatform(platform) {
+  const query = document.getElementById("searchQuery").value.trim();
+  const city = document.getElementById("searchCity").value.trim();
+  if (!query) return showToast("اكتب المسمى الوظيفي أولاً");
+  showToast(`جارٍ البحث في ${platform}...`);
+  try {
+    const res = await api("/api/platform-search", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query, city, platform, num: 10 })
+    });
+    showToast(`${platform}: تم حفظ ${res.count} نتيجة`);
+    await loadJobs();
+  } catch (e) {
+    showToast(e.message);
+  }
+}
+
+async function loadJobs() {
+  allJobs = await api("/api/jobs");
+  renderJobs();
+}
+
+function renderJobs() {
+  const filter = document.getElementById("statusFilter").value;
+  const box = document.getElementById("jobsList");
+  const filtered = allJobs.filter(j => filter === "all" ? true : j.status === filter);
+  if (!filtered.length) {
+    box.innerHTML = '<div class="notice">لا توجد وظائف مطابقة لهذا الفلتر.</div>';
+    return;
+  }
+  box.innerHTML = filtered.map(j => {
+    const scoreBadge = j.score >= 80
+      ? `<span class="badge green">تطابق ${j.score}%</span>`
+      : (j.score >= 50 ? `<span class="badge amber">تطابق ${j.score}%</span>` : `<span class="badge">تطابق ${j.score}%</span>`);
+    const statusMap = {
+      new: '<span class="badge">جديدة</span>',
+      applied: '<span class="badge green">تم التقديم ✅</span>',
+      replied: '<span class="badge green">وصل رد من الشركة 📬</span>',
+      ignored: '<span class="badge red">مستبعدة</span>'
+    };
+    const autoSubj = detectSubjectByTitle(j.title);
+    return `
+      <div class="job-card">
+        <div class="job-header">
+          <div>
+            <div class="job-title">${escapeHtml(j.title)}</div>
+            <div class="job-meta">${escapeHtml(j.company || "جهة غير محددة")} · ${escapeHtml(j.location || "")} · ${escapeHtml(j.source || "")}</div>
+          </div>
+          <div>${scoreBadge} ${statusMap[j.status] || ""}</div>
+        </div>
+        ${j.match_reason ? `<div class="job-reason">💡 ${escapeHtml(j.match_reason)}</div>` : ""}
+        <div class="notice">بريد التوظيف: <strong>${escapeHtml(j.contact_email || "لم يظهر في الإعلان")}</strong> | العنوان المقترح: <strong>${escapeHtml(autoSubj)}</strong></div>
+        <div class="job-actions">
+          <a href="${safeUrl(j.url)}" target="_blank" rel="noopener noreferrer"><button class="secondary sm" type="button">🔗 فتح الإعلان</button></a>
+          <button class="sm" onclick="prepareEmailForJob(${j.id})">✉️ تجهيز وإرسال التقديم</button>
+          <button class="secondary sm" onclick="setJobStatus(${j.id}, 'applied')">تحديد كمُقدَّم</button>
+          <button class="secondary sm" onclick="setJobStatus(${j.id}, 'ignored')">استبعاد</button>
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+function prepareEmailForJob(jobId) {
+  const j = allJobs.find(x => x.id === jobId);
+  if (!j) return;
+  const matchedSubject = detectSubjectByTitle(j.title);
+  document.getElementById("emailJobId").value = j.id;
+  document.getElementById("emailTo").value = j.contact_email || "";
+  document.getElementById("emailSubjectSelect").value = matchedSubject;
+  document.getElementById("emailSubject").value = matchedSubject;
+  document.getElementById("emailBody").value = FIXED_BODY_TEXT;
+  document.getElementById("emailComposerCard").scrollIntoView({ behavior: "smooth" });
+  showToast(`تم تجهيز البريد بعنوان: ${matchedSubject}`);
+}
+
+async function sendManualEmail() {
+  const to = document.getElementById("emailTo").value.trim();
+  const subject = document.getElementById("emailSubject").value.trim();
+  const body = document.getElementById("emailBody").value.trim();
+  const jobIdRaw = document.getElementById("emailJobId").value;
+  if (!to || !body) return showToast("أدخل بريد الشركة ونص الرسالة أولاً");
+  if (!confirm("تأكيد إرسال طلب التقديم إلى " + to + " مع السيرة الذاتية" +
+      (document.getElementById("includeCertificates").checked ? " وشهادات الخبرة المحددة" : "") + "؟")) return;
+  showToast("جارٍ إرسال البريد مع السيرة الذاتية وشهادات الخبرة...");
+  try {
+    const res = await api("/api/email/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        to,
+        subject,
+        body,
+        job_id: jobIdRaw ? Number(jobIdRaw) : null,
+        include_certificates: document.getElementById("includeCertificates").checked
+      })
+    });
+    showToast(`تم الإرسال بنجاح بعنوان (${res.subject}) مع المرفقات: ${(res.attachments || []).join("، ")}`);
+    await loadJobs();
+  } catch (e) {
+    showToast(e.message);
+  }
+}
+
+async function setJobStatus(id, status) {
+  await api(`/api/jobs/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ status, notes: "" })
+  });
+  await loadJobs();
+}
+
+async function checkReplies() {
+  showToast("جارٍ فحص صندوق الوارد في Gmail...");
+  try {
+    const res = await api("/api/email/replies");
+    const card = document.getElementById("repliesCard");
+    const list = document.getElementById("repliesList");
+    card.style.display = "block";
+    if (!res.replies.length) {
+      list.innerHTML = '<div class="notice">لا توجد ردود جديدة من جهات التوظيف المراسلة حالياً.</div>';
+    } else {
+      list.innerHTML = res.replies.map(r => `
+        <div class="file-item">
+          <div>
+            <div><strong>${escapeHtml(r.subject)}</strong></div>
+            <div class="notice">من: ${escapeHtml(r.from)} · ${escapeHtml(r.date)}</div>
+          </div>
+          <span class="badge green">رد وارد</span>
+        </div>
+      `).join("");
+    }
+    showToast(`تم العثور على ${res.count} رد وتحديث ${res.updated_jobs} وظيفة`);
+    await loadJobs();
+  } catch (e) {
+    showToast(e.message);
+  }
+}
+
+function escapeHtml(str) {
+  return String(str || "").replace(/[&<>"']/g, m => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[m]));
+}
+
+function safeUrl(value) {
+  try {
+    const u = new URL(String(value || ""), window.location.origin);
+    return ["http:", "https:"].includes(u.protocol) ? escapeHtml(u.href) : "#";
+  } catch (_) {
+    return "#";
+  }
+}
+
+async function refreshAll() {
+  await Promise.all([loadProfile(), loadResumes(), loadAutoStatus(), loadJobs()]);
+}
+
+refreshAll();
+</script>
+</body>
+</html>

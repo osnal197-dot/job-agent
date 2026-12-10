@@ -778,12 +778,12 @@ def dispatch_job_application(
         raise RuntimeError("عنوان البريد الإلكتروني غير صالح")
     if job_id is not None:
         check = db()
-        job_row = check.execute("SELECT status FROM jobs WHERE id=?", (job_id,)).fetchone()
+        job_row = check.execute("SELECT COALESCE(applied_at, '') FROM jobs WHERE id=?", (job_id,)).fetchone()
         check.close()
         if not job_row:
             raise RuntimeError("الوظيفة المحددة غير موجودة")
-        if job_row[0] in {"applied", "replied"}:
-            raise RuntimeError("سبق تسجيل التقديم على هذه الوظيفة؛ لن نكرر الإرسال")
+        if job_row[0]:
+            raise RuntimeError("سبق إرسال طلب لهذه الوظيفة؛ لن نكرر الإرسال")
 
     msg = EmailMessage()
     msg["From"] = GMAIL_USER
@@ -947,19 +947,20 @@ def run_auto_search():
     applied_count = 0
     new_jobs = []
     cities = [x for x in (row[2] or "").split(",") if x]
+    errors = []
 
     for city in cities[:3]:
         city_items = []
         try:
             google_items, _ = collect_google_jobs(row[1], city, 8)
             city_items.extend([(item, "Auto · Google Jobs") for item in google_items])
-        except Exception:
-            pass
+        except Exception as exc:
+            errors.append(f"{city} / Google Jobs: {type(exc).__name__}")
         try:
             public_items = collect_public_platform_jobs(row[1], city, 8)
             city_items.extend([(item, item.get("source", "Auto · Job Platforms")) for item in public_items])
-        except Exception:
-            pass
+        except Exception as exc:
+            errors.append(f"{city} / المنصات العامة: {type(exc).__name__}")
         for item, source in city_items:
             result = save_job_item(item, source, profile)
             if result and result.get("is_new"):
@@ -970,11 +971,14 @@ def run_auto_search():
                 # and explicitly confirm each email from the manual composer.
 
     now = dt.datetime.now(dt.timezone.utc).isoformat()
-    status_text = (
-        f"اكتمل الفحص ({total} وظيفة جديدة جاهزة للمراجعة؛ لا يوجد إرسال تلقائي)"
-        if total
-        else "اكتمل دون نتائج جديدة"
-    )
+    if errors and total:
+        status_text = f"اكتمل جزئياً: {total} وظيفة جديدة؛ تعذر فحص بعض المصادر ({len(errors)})"
+    elif errors:
+        status_text = f"تعذر إكمال الفحص: فشلت {len(errors)} محاولة مصدر"
+    elif total:
+        status_text = f"اكتمل الفحص: {total} وظيفة جديدة جاهزة للمراجعة؛ لا يوجد إرسال تلقائي"
+    else:
+        status_text = "اكتمل دون نتائج جديدة"
     c = db()
     c.execute("UPDATE auto_settings SET last_run=?,last_status=?,last_count=? WHERE id=1", (now, status_text, total))
     c.commit()
@@ -985,10 +989,10 @@ def run_auto_search():
             msg = EmailMessage()
             msg["From"] = GMAIL_USER
             msg["To"] = profile["email"]
-            msg["Subject"] = f"Job Agent — {total} فرص جديدة ({applied_count} تم التقديم عليها)"
+            msg["Subject"] = f"Job Agent — {total} فرص جديدة للمراجعة"
             lines = []
             for j in new_jobs[:15]:
-                state = "✅ تم إرسال التقديم مع السيرة والشهادات" if j.get("status") == "applied" else "⏳ بانتظار المراجعة"
+                state = "⏳ بانتظار مراجعة المرشح"
                 lines.append(
                     f"{j['title']} — {j['company']} ({j['location']}) | التطابق: {j['score']}%\n"
                     f"الحالة: {state} | البريد: {j.get('contact_email') or 'لم يظهر بريد في الإعلان'}\n{j['url']}"
@@ -999,7 +1003,7 @@ def run_auto_search():
                 server.send_message(msg)
         except Exception:
             pass
-    return {"count": total, "applied_count": applied_count, "last_run": now}
+    return {"count": total, "applied_count": 0, "last_run": now, "warnings": errors}
 
 
 async def auto_search_loop():

@@ -194,6 +194,17 @@
     </div>
   </div>
 
+  <!-- ربط Gmail عبر OAuth / HTTPS -->
+  <div class="card" id="gmailConnectCard">
+    <h2>🔐 ربط حساب Gmail الآمن</h2>
+    <div id="gmailConnectionStatus" class="notice">جارٍ التحقق من حالة الربط...</div>
+    <div class="row" style="margin-top:10px;">
+      <button class="success" id="gmailConnectButton" onclick="connectGmail()">🔗 ربط حساب Gmail</button>
+      <button class="secondary" id="gmailDisconnectButton" onclick="disconnectGmail()" style="display:none;">فصل الحساب</button>
+    </div>
+    <div class="notice">يتم إرسال طلبات التقديم عبر Gmail API المشفر HTTPS، ولا تُستخدم كلمة مرور Gmail أو App Password للإرسال.</div>
+  </div>
+
   <!-- إعداد البريد وإرساله يدوياً -->
   <div class="card" id="emailComposerCard">
     <h2>✉️ إعداد بريد التقديم وإرساله مع السيرة وشهادات الخبرة</h2>
@@ -523,6 +534,26 @@ function prepareEmailForJob(jobId) {
   showToast(`تم تجهيز البريد بعنوان: ${matchedSubject}`);
 }
 
+async function loadGmailStatus() {
+  try {
+    const s=await api("/api/gmail/status"), box=document.getElementById("gmailConnectionStatus");
+    const connectBtn=document.getElementById("gmailConnectButton"), disconnectBtn=document.getElementById("gmailDisconnectButton");
+    if(!s.configured){box.textContent="يلزم إعداد OAuth Client ID وClient Secret في Render قبل ربط الحساب.";connectBtn.disabled=true;disconnectBtn.style.display="none";return;}
+    connectBtn.disabled=false;
+    if(s.connected){box.textContent="متصل بحساب Gmail: "+s.email+" ✅";connectBtn.textContent="🔄 إعادة ربط Gmail";disconnectBtn.style.display="inline-block";}
+    else{box.textContent="غير مربوط. اضغط ربط Gmail ثم وافق على صلاحية إرسال البريد.";connectBtn.textContent="🔗 ربط حساب Gmail";disconnectBtn.style.display="none";}
+  }catch(e){document.getElementById("gmailConnectionStatus").textContent=e.message;}
+}
+async function connectGmail(){
+  try{const result=await api("/api/gmail/connect",{method:"POST"});window.location.href=result.authorization_url;}
+  catch(e){showToast(e.message);}
+}
+async function disconnectGmail(){
+  if(!confirm("هل تريد فصل حساب Gmail عن Job Agent؟"))return;
+  try{await api("/api/gmail/disconnect",{method:"POST"});showToast("تم فصل حساب Gmail");await loadGmailStatus();}
+  catch(e){showToast(e.message);}
+}
+
 async function sendManualEmail() {
   const to = document.getElementById("emailTo").value.trim();
   const subject = document.getElementById("emailSubject").value.trim();
@@ -531,7 +562,7 @@ async function sendManualEmail() {
   if (!to || !body) return showToast("أدخل بريد الشركة ونص الرسالة أولاً");
   if (!confirm("تأكيد إرسال طلب التقديم إلى " + to + " مع السيرة الذاتية" +
       (document.getElementById("includeCertificates").checked ? " وشهادات الخبرة المحددة" : "") + "؟")) return;
-  showToast("جارٍ إرسال البريد مع السيرة الذاتية وشهادات الخبرة...");
+  showToast("جارٍ إرسال البريد عبر Gmail API مع السيرة الذاتية وشهادات الخبرة...");
   try {
     const res = await api("/api/email/send", {
       method: "POST",
@@ -603,7 +634,7 @@ function safeUrl(value) {
 }
 
 async function refreshAll() {
-  await Promise.all([loadProfile(), loadAutoStatus(), loadJobs()]);
+  await Promise.all([loadProfile(), loadAutoStatus(), loadJobs(), loadGmailStatus()]);
 }
 
 refreshAll();
